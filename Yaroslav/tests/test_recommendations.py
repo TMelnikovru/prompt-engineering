@@ -183,12 +183,14 @@ def test_fcs_life_extracts_speaker_reg_deadline_location_and_skips_giveaways():
     assert not any("подарк" in t.lower() or "сессия" in t.lower() for t in titles)
 
     darts = next(ev for ev in events if "дартс" in ev.title.lower())
+    assert darts.category == "event"  # спортивное первенство — не хакатон
     assert darts.starts_at == datetime(2026, 12, 13, 11, 0, tzinfo=MSK)
     assert darts.registration_deadline_date == date(2026, 12, 10)
     assert darts.location == "Армянский переулок, д.4, стр.2"
     assert "ИИ и ML" not in darts.topics  # «истории» не должно срабатывать на «ИИ»
 
     quiz = next(ev for ev in events if "квиз" in ev.title.lower())
+    assert quiz.category == "event"
     assert quiz.starts_at == datetime(2026, 12, 12, 17, 0, tzinfo=MSK)
     assert quiz.registration_deadline_date == date(2026, 12, 10)
 
@@ -387,3 +389,47 @@ def test_telegram_folder_resolution_finds_vsh_folder_and_excludes_peers():
             await resolve_folder_peers(client, "Несуществующая")
 
     asyncio.run(run())
+
+
+def test_chess_tournament_is_event_not_hackathon_and_same_day_quizzes_deduplicate():
+    chess_post = PostInput(
+        external_id="@fcs_hse:6174",
+        source_id="telegram_channels",
+        channel_id="@fcs_hse",
+        channel_title="ФКН НИУ ВШЭ",
+        url="https://t.me/fcs_hse/6174",
+        text=(
+            "Финал шахматного турнира F5\n"
+            "Приглашаем зрителей и участников.\n"
+            "📆 Когда: 10 декабря в 18:00\n"
+            "🗺️ Где: Покровский бульвар, 11, пространство Яндекса ауд. R309"
+        ),
+        published_at=datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
+    )
+    chess_events = extract_events_from_post(chess_post, MSK)
+    assert len(chess_events) == 1
+    assert chess_events[0].category == "event"
+    assert "Карьера" not in chess_events[0].topics
+
+    quiz_posts = _records_to_posts(FCS_LIFE_HTML, "fcs_life") + [
+        PostInput(
+            external_id="@fcs_life:999",
+            source_id="telegram_channels",
+            channel_id="@fcs_life",
+            channel_title="ФКН внеучебка",
+            url="https://t.me/fcs_life/999",
+            text=(
+                "Встречайте новый дайджест мероприятий!\n"
+                "📌 4-ая игра 5-ого сезона Квиза компьютерных наук\n"
+                "12.12.2026\n"
+                "📌 Лекция «Теория чисел»\n"
+                "15.12.2026"
+            ),
+            published_at=datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
+        )
+    ]
+    raw = [ev for p in quiz_posts for ev in extract_events_from_post(p, MSK)]
+    deduped = deduplicate_events(raw, MSK)
+    quizzes = [ev for ev in deduped if "квиз" in ev.title.lower()]
+    assert len(quizzes) == 1
+    assert quizzes[0].starts_at == datetime(2026, 12, 12, 17, 0, tzinfo=MSK)

@@ -27,11 +27,13 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.schemas import Evidence, Source, Task
 from app.config import Settings
 from app.connectors.base import DocumentRecord
 from app.connectors.telegram_public import PublicChannelError, channel_name, fetch_channel
 from app.db.models import DocumentVersion, SourceDocument
 from app.db.session import Database
+from app.services.source_catalog import source_description
 from app.services.telegram_bot import sync_public_channels
 
 EventCategory = Literal["lecture", "course", "workshop", "event"]
@@ -172,6 +174,8 @@ TOPIC_KEYWORDS: dict[str, tuple[str, ...]] = {
         "квиз",
         "шахмат",
         "дартс",
+        "баскетбол",
+        "первенств",
         "экскурс",
         "внеучебк",
         "cstati",
@@ -179,6 +183,7 @@ TOPIC_KEYWORDS: dict[str, tuple[str, ...]] = {
         "клуб",
         "чемоданах",
         "квест",
+        "рыбалк",
     ),
 }
 
@@ -524,12 +529,33 @@ def _keyword_matches(haystack: str, keyword: str) -> bool:
 
 
 def _detect_topics(text: str, section_hint: str = "") -> list[str]:
-    haystack = f" {section_hint} {text} ".lower()
-    matched: list[str] = []
-    for topic, keywords in TOPIC_KEYWORDS.items():
-        if any(_keyword_matches(haystack, kw) for kw in keywords):
-            matched.append(topic)
+    # Убираем названия аудиторий вроде «пространство Яндекса» (чтобы не было ложного тега Карьера).
+    cleaned = re.sub(
+        r"(?:пространств\w*|аудитори\w*|коворкинг\w*)\s+яндекса",
+        " ",
+        text,
+        flags=re.IGNORECASE,
+    )
+    own_haystack = f" {cleaned} ".lower()
+    matched = [
+        topic
+        for topic, keywords in TOPIC_KEYWORDS.items()
+        if any(_keyword_matches(own_haystack, kw) for kw in keywords)
+    ]
+    if not matched and section_hint:
+        hint_haystack = f" {section_hint} ".lower()
+        matched = [
+            topic
+            for topic, keywords in TOPIC_KEYWORDS.items()
+            if any(_keyword_matches(hint_haystack, kw) for kw in keywords)
+        ]
     return matched[:5]
+
+
+SPORTS_OR_GAME_RE = re.compile(
+    r"дартс|шахмат|баскетбол|футбол|волейбол|теннис|квиз|настольн|спорт|рыбалк|поездк|экскурс",
+    re.IGNORECASE,
+)
 
 
 def _classify_category(
@@ -537,6 +563,10 @@ def _classify_category(
 ) -> EventCategory:
     combined = f"{section_hint} {title} {text}".lower()
     title_low = f"{section_hint} {title}".lower()
+
+    # Спортивные турниры, первенства, квизы и развлекательные игры — это «Событие», не хакатон.
+    if SPORTS_OR_GAME_RE.search(title_low):
+        return "event"
 
     if any(
         kw in title_low
@@ -546,10 +576,9 @@ def _classify_category(
             "воркшоп",
             "мастер-класс",
             "олимпиад",
-            "турнир",
-            "первенств",
             "ai-спринт",
             "контест",
+            "соревнован",
         )
     ):
         return "workshop"
@@ -601,7 +630,9 @@ def _classify_category(
         return "course"
     if any(kw in combined for kw in ("семинар", "лекц", "открытое занятие", "вебинар")):
         return "lecture"
-    if any(kw in combined for kw in ("хакатон", "воркшоп", "мастер-класс", "олимпиад", "турнир")):
+    if any(
+        kw in combined for kw in ("хакатон", "хак-контест", "воркшоп", "мастер-класс", "олимпиад")
+    ):
         return "workshop"
     return "event"
 
@@ -951,15 +982,23 @@ def _clean_dedup_url(url: str | None) -> str | None:
     return url.split("?", 1)[0].rstrip("/").lower()
 
 
+def _title_stems(title: str) -> set[str]:
+    stop = {"фкн", "ниу", "вшэ", "для", "как", "при", "или", "это", "игра", "сезона", "новый"}
+    words = re.findall(r"[a-zа-яё]{4,}", title.lower())
+    return {w[:5] for w in words if w not in stop}
+
+
 def deduplicate_events(events: list[RecommendedEvent], zone: ZoneInfo) -> list[RecommendedEvent]:
     """Объединяет кросс-посты одного события между каналами, сохраняя лучшие детали и все ссылки."""
     by_key: dict[tuple[str, str], RecommendedEvent] = {}
     by_details_url: dict[str, RecommendedEvent] = {}
     by_standalone_source: dict[str, RecommendedEvent] = {}
+    by_day: dict[str, list[RecommendedEvent]] = {}
 
     for item in events:
         day = _event_day(item, zone)
-        key = (_normalize_title_key(item.title), day.isoformat() if day else "")
+        day_str = day.isoformat() if day else ""
+        key = (_normalize_title_key(item.title), day_str)
         details_clean = _clean_dedup_url(item.details_url)
         source_clean = _clean_dedup_url(item.source_url)
 
@@ -968,9 +1007,24 @@ def deduplicate_events(events: list[RecommendedEvent], zone: ZoneInfo) -> list[R
             existing = by_details_url.get(details_clean) or by_standalone_source.get(details_clean)
         if existing is None and not item.is_from_digest and source_clean:
             existing = by_details_url.get(source_clean)
+        if existing is None and day_str:
+            item_stems = _title_stems(item.title)
+            if len(item_stems) >= 2:
+                for cand in by_day.get(day_str, ()):
+                    if cand.source_url == item.source_url:
+                        continue
+                    shared = item_stems & _title_stems(cand.title)
+                    if (
+                        len(shared) >= 2
+                        and len(shared) / min(len(item_stems), len(_title_stems(cand.title))) >= 0.6
+                    ):
+                        existing = cand
+                        break
 
         if existing is None:
             by_key[key] = item
+            if day_str:
+                by_day.setdefault(day_str, []).append(item)
             if details_clean:
                 by_details_url[details_clean] = item
             if not item.is_from_digest and source_clean:
@@ -1473,3 +1527,111 @@ async def get_recommendations(
         include_past=include_past,
         now=now,
     )
+
+
+async def telegram_curriculum_tasks(
+    database: Database | None,
+    settings: Settings,
+    *,
+    program: str | None = None,
+    now: datetime | None = None,
+) -> tuple[list[Task], Source | None]:
+    """Возвращает ближайшие лекции/семинары и дедлайны регистрации из Telegram для плана дня."""
+    if not settings.telegram_public_channels:
+        return [], None
+    try:
+        result = await get_recommendations(
+            database,
+            settings,
+            program=program,
+            include_past=False,
+            now=now,
+        )
+    except Exception:
+        return [], None
+
+    ok_channels = [ch for ch in result.channels if ch.status == "ok"]
+    source_view: Source | None = None
+    if ok_channels:
+        channel_names = ", ".join(ch.title for ch in ok_channels[:3])
+        if len(ok_channels) > 3:
+            channel_names += f" и ещё {len(ok_channels) - 3}"
+        source_view = Source(
+            id="telegram_channels",
+            name="Telegram-каналы",
+            description=f"{channel_names} ({result.total_extracted} акт. событий)",
+            status="connected" if len(ok_channels) == len(result.channels) else "partial",
+            last_synced_at=result.generated_at,
+        )
+    elif result.channels:
+        source_view = Source(
+            id="telegram_channels",
+            name="Telegram-каналы",
+            description=source_description("telegram_channels"),
+            status="error",
+            error_message="Не удалось обновить публичные каналы Telegram.",
+        )
+
+    zone = ZoneInfo(settings.timezone)
+    today = result.generated_at.astimezone(zone).date()
+    horizon = today + timedelta(days=4)
+    tasks: list[Task] = []
+    for item in result.items:
+        # В учебный план дня добавляем только учебные форматы (лекции, курсы, хакатоны).
+        if item.category not in {"lecture", "course", "workshop"}:
+            continue
+        link = item.details_url or item.source_url
+        ev_day = _event_day(item, zone)
+        reg_day = item.registration_deadline_date
+        # 1. Лекция/семинар в ближайшие 4 дня.
+        if item.category == "lecture" and ev_day is not None and today <= ev_day <= horizon:
+            tasks.append(
+                Task(
+                    id=f"tg:{item.id}",
+                    title=f"{item.category_label}: {item.title}",
+                    course=item.organizer or item.source_title,
+                    priority="medium",
+                    due_at=item.starts_at,
+                    due_date=None if item.starts_at else item.start_date,
+                    estimated_minutes=60,
+                    materials=[link] if link else [],
+                    evidence=[
+                        Evidence(
+                            source_id="telegram_channels",
+                            title=f"{item.source_title} (дайджест)"
+                            if item.is_from_digest
+                            else item.source_title,
+                            quote=item.evidence_quote,
+                            url=item.source_url,
+                            published_at=item.published_at,
+                            fetched_at=result.generated_at,
+                        )
+                    ],
+                )
+            )
+        # 2. Дедлайн регистрации на курс/школу/хакатон в ближайшие 4 дня.
+        elif reg_day is not None and today <= reg_day <= horizon:
+            tasks.append(
+                Task(
+                    id=f"tg-reg:{item.id}",
+                    title=f"Регистрация: {item.title}",
+                    course=item.organizer or item.source_title,
+                    priority="medium",
+                    due_date=reg_day,
+                    estimated_minutes=20,
+                    materials=[link] if link else [],
+                    evidence=[
+                        Evidence(
+                            source_id="telegram_channels",
+                            title=f"{item.source_title} ({item.registration_deadline_text})",
+                            quote=item.evidence_quote,
+                            url=item.source_url,
+                            published_at=item.published_at,
+                            fetched_at=result.generated_at,
+                        )
+                    ],
+                )
+            )
+        if len(tasks) >= 4:
+            break
+    return tasks, source_view

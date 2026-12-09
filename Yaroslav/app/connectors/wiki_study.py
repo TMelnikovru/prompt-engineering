@@ -636,9 +636,8 @@ def parse_course_page_html(
     ) -> None:
         if not title or (due_at is None and due_date is None):
             return
-        # Отсекаем давно прошедшие задания прошлых модулей (старше 14 дней),
-        # чтобы в «Сегодня» и «Заданиях» оставались только актуальные и недавние сроки.
-        cutoff_day = fetched_at.astimezone(zone).date() - timedelta(days=14)
+        # Просроченные задания держим только 1 день, затем автоматически убираем.
+        cutoff_day = fetched_at.astimezone(zone).date() - timedelta(days=1)
         deadline_day = due_at.astimezone(zone).date() if due_at else due_date
         if deadline_day is not None and deadline_day < cutoff_day:
             return

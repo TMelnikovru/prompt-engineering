@@ -11,7 +11,7 @@ export class ApiError extends Error {
 
 export async function fetchDashboard(scenario = "default", profileSourceId = null, options = {}) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
+  const timeout = setTimeout(() => controller.abort(), 20000);
   try {
     const query = new URLSearchParams({ scenario });
     if (profileSourceId) {
@@ -20,6 +20,10 @@ export async function fetchDashboard(scenario = "default", profileSourceId = nul
     }
     const fake = options.dataSource === "fake";
     if (fake) query.set("data_source", "fake");
+    else {
+      query.set("include_telegram", "true");
+      if (options.program) query.set("program", options.program);
+    }
     // План дня считается на сервере и для реальных заданий: передаём время и отметки «Готово».
     query.set("available_minutes", String(options.availableMinutes ?? 120));
     query.set("completed", (options.completed || [])

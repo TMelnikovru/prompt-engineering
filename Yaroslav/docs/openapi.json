@@ -94,6 +94,33 @@
               "default": "",
               "title": "Completed"
             }
+          },
+          {
+            "name": "include_telegram",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Telegram"
+            }
+          },
+          {
+            "name": "program",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Program"
+            }
           }
         ],
         "responses": {

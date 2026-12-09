@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -8,15 +8,38 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import __version__
-from app.api.schemas import ApiError, ApiErrorDetail, Dashboard, PreviewScenario, Readiness, Source
+from app.api.schemas import (
+    ApiError,
+    ApiErrorDetail,
+    Dashboard,
+    PreviewScenario,
+    Readiness,
+    Source,
+    Task,
+)
 from app.services.dashboard import get_dashboard
 from app.services.dsba import dsba_materials, dsba_tasks, task_sort_key
 from app.services.fake_data import get_fake_dashboard
 from app.services.library import list_sources
 from app.services.planner import build_plan
-from app.services.wiki_study import wiki_study_snapshot
+from app.services.recommendations import telegram_curriculum_tasks
+from app.services.wiki_study import build_wiki_study_curriculum, wiki_study_snapshot
 
 router = APIRouter(prefix="/api/v1", tags=["dashboard"])
+
+
+def _drop_expired_tasks(
+    tasks: list[Task], today, zone: ZoneInfo, max_overdue_days: int = 1
+) -> list[Task]:
+    """Держит просроченные дедлайны только max_overdue_days (1 день), затем убирает."""
+    cutoff = today - timedelta(days=max_overdue_days)
+    kept: list[Task] = []
+    for task in tasks:
+        day = task.due_at.astimezone(zone).date() if task.due_at else task.due_date
+        if day is not None and day < cutoff:
+            continue
+        kept.append(task)
+    return kept
 
 
 @router.get(
@@ -46,6 +69,8 @@ async def dashboard(
     data_source: Literal["live", "fake"] = "live",
     available_minutes: int = Query(default=120, ge=0, le=720),
     completed: str = Query(default="", max_length=4000),
+    include_telegram: bool = Query(default=False),
+    program: str | None = Query(default=None, max_length=64),
 ) -> Dashboard | JSONResponse:
     settings = request.app.state.settings
     if not settings.demo_mode and scenario != PreviewScenario.DEFAULT:
@@ -127,18 +152,53 @@ async def dashboard(
                         break
                 connected_any = connected_any or wiki_source.status in {"connected", "partial"}
 
+        # Просроченные дедлайны старше 1 дня убираем, чтобы не захламлять задания и план.
+        zone = ZoneInfo(settings.timezone)
+        now = datetime.now(zone)
+        result.tasks = _drop_expired_tasks(result.tasks, now.date(), zone, max_overdue_days=1)
+        wiki_deadlines_count = len(result.tasks)
+
+        # Добавляем ближайшие лекции, семинары и дедлайны регистрации из Telegram-дайджестов.
+        if include_telegram:
+            tg_tasks, tg_source = await telegram_curriculum_tasks(
+                database, settings, program=program, now=now
+            )
+            if tg_source is not None:
+                for index, source in enumerate(result.sources):
+                    if source.id == "telegram_channels":
+                        result.sources[index] = tg_source
+                        break
+                connected_any = connected_any or tg_source.status in {"connected", "partial"}
+            if tg_tasks:
+                result.tasks = sorted([*result.tasks, *tg_tasks], key=task_sort_key)
+
+        # Для программ без таблицы дедлайнов на Вики ФКН добавляем учебные блоки по материалам,
+        # чтобы ежедневный план («План на сегодня») работал для каждого студента.
+        if wiki_source_id and result.materials and wiki_deadlines_count < 2:
+            study_blocks = build_wiki_study_curriculum(
+                result.materials, result.tasks, wiki_source_id
+            )
+            if study_blocks:
+                result.tasks = sorted([*result.tasks, *study_blocks], key=task_sort_key)
+
         if result.tasks:
-            now = datetime.now(ZoneInfo(settings.timezone))
             done = {item for item in completed.split(",") if item}
             result.tasks, result.plan = build_plan(result.tasks, now, available_minutes, done)
 
         if total or result.tasks or result.materials or connected_any:
             result.meta.mode = "live"
             if wiki_source_id:
+                sources_label = "Вики ФКН и Telegram" if include_telegram else "Вики ФКН"
                 result.meta.notice = (
-                    f"Загружено с Вики ФКН: заданий {len(result.tasks)}, "
+                    f"Загружено из {sources_label}: заданий и событий {len(result.tasks)}, "
                     f"материалов {len(result.materials)} (только твоя программа и группа). "
                     "Приоритеты и длительность в плане — рекомендации."
+                )
+            elif include_telegram:
+                result.meta.notice = (
+                    f"Подключены Telegram-каналы ФКН: ближайших событий в плане "
+                    f"{len(result.tasks)}. "
+                    "Выбери программу и группу в профиле, чтобы добавить курсы с Вики ФКН."
                 )
             else:
                 result.meta.notice = (

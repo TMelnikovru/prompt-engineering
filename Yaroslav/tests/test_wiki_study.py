@@ -66,12 +66,12 @@ DM1_HTML = """
 <table class="wikitable">
   <tr><th>Home problem set</th><th colspan="3">Deadline</th></tr>
   <tr><th></th><th>261</th><th>262</th><th>263</th></tr>
-  <tr><td><a href="https://drive.google.com/file/d/hw1/view">HW1a</a></td>
-      <td>Sep 17</td><td>Sep 22</td><td>Sep 22</td></tr>
-  <tr><td><a href="https://drive.google.com/file/d/hw2b/view">HW2b</a></td>
-      <td>Dec 6</td><td>Dec 6</td><td>Dec 8</td></tr>
-  <tr><td><a href="https://drive.google.com/file/d/hw2c/view">HW2c</a></td>
-      <td></td><td>Dec 20</td><td>Jan 12</td></tr>
+    <tr><td><a href="https://drive.google.com/file/d/hw1/view">HW1a</a></td>
+        <td>Sep 17</td><td>Sep 22</td><td>Sep 22</td></tr>
+    <tr><td><a href="https://drive.google.com/file/d/hw2b/view">HW2b</a></td>
+        <td>Dec 9</td><td>Dec 6</td><td>Dec 8</td></tr>
+    <tr><td><a href="https://drive.google.com/file/d/hw2c/view">HW2c</a></td>
+        <td></td><td>Dec 20</td><td>Jan 12</td></tr>
 </table>
 """
 
@@ -135,9 +135,10 @@ def test_group_filtering_returns_only_selected_group_deadlines_and_classroom():
     titles_262 = [
         r.attributes["facts"]["title"] for r in dm_262 if r.attributes["kind"] == "deadline"
     ]
-    # Старый сентябрьский HW1a отсекается; HW2c есть только у группы 262.
+    # Просроченное >1 дня отсекается: у 261 остаётся вчерашний HW2b (Dec 9),
+    # у 262 — только предстоящий HW2c (Dec 20; Dec 6 старше 1 дня и убран).
     assert titles_261 == ["HW2b"]
-    assert titles_262 == ["HW2b", "HW2c"]
+    assert titles_262 == ["HW2c"]
 
     calc_261 = parse_course_page_html(
         CALC_HTML,
@@ -172,7 +173,8 @@ def test_common_deadline_table_skips_placeholders_and_stale_tasks():
     )
     deadlines = [r.attributes["facts"] for r in recs if r.attributes["kind"] == "deadline"]
     titles = [d["title"] for d in deadlines]
-    assert titles == ["Contest 6", "Lab 4"]  # Contest 1 (сен) и Lab 666 (XX.XX) отфильтрованы
+    # Contest 1 (сен), Lab 4 (8 дек — старше 1 дня) и Lab 666 (XX.XX) отфильтрованы.
+    assert titles == ["Contest 6"]
     assert deadlines[0]["due_at"] == "2026-12-13T23:59:00+03:00"
     assert deadlines[0]["due_date"] is None
 
@@ -246,3 +248,44 @@ def test_selection_normalizes_legacy_dsba_id_to_pad():
     sel = WikiSelection(program="dsba", year=1, group="261")
     assert sel.program == "pad"
     assert sel.source_id.startswith("wiki:")
+
+
+def test_program_without_deadlines_gets_daily_study_curriculum(monkeypatch):
+    clear_wiki_study_cache()
+    pages = {
+        "Wiki ФКН": CATALOG_HTML,
+        "Algebra PMI 2026/2027": (
+            "<h2>Course Materials</h2>"
+            "<p><a href='https://drive.google.com/drive/folders/pmi'>Лекции</a></p>"
+        ),
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = request.url.params.get("page", "")
+        html = pages.get(page)
+        if html is None:
+            return httpx.Response(200, json={"error": {"code": "missingtitle"}})
+        return httpx.Response(200, json={"parse": {"title": page, "text": html}})
+
+    real_client = httpx.AsyncClient
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr("app.connectors.wiki_study.httpx.AsyncClient", mock_client)
+
+    settings = Settings(_env_file=None, demo_mode=False, fake_data_enabled=False, database_url=None)
+    with TestClient(create_app(settings)) as api:
+        sync_res = api.post(
+            "/api/v1/integrations/wiki/profile/sync",
+            json={"program": "ami", "year": 1, "group": "261", "sub": "", "subjects": []},
+        )
+        assert sync_res.status_code == 200
+        sid = sync_res.json()["source_id"]
+        dash = api.get(f"/api/v1/dashboard?wiki_source_id={sid}").json()
+        # Даже без таблицы дедлайнов студент ПМИ получает учебный блок в плане дня.
+        assert dash["meta"]["mode"] == "live"
+        assert dash["tasks"]
+        assert dash["plan"]["blocks"]
+        assert dash["tasks"][0]["title"] == "Разобрать материалы курса"

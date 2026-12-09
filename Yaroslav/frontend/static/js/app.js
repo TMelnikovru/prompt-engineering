@@ -1035,7 +1035,10 @@ async function loadDashboard() {
     const sourceId = state.dsbaSourceId;
     const dataSource = state.dataSource;
     const dashboard = await fetchDashboard(scenario, sourceId, {
-      dataSource, availableMinutes: state.settings?.minutes ?? 120, completed: [...state.done],
+      dataSource,
+      availableMinutes: state.settings?.minutes ?? 120,
+      completed: [...state.done],
+      program: savedDsbaSelection()?.selection?.program || "",
     });
     if (sourceId !== state.dsbaSourceId || dataSource !== state.dataSource) {
       state.reloadRequested = true; return;

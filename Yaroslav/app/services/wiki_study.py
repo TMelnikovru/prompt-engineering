@@ -400,8 +400,55 @@ async def wiki_study_documents(database: Database | None, source_id: str) -> lis
     ]
 
 
+def build_wiki_study_curriculum(
+    materials: list[Material], existing_tasks: list[Task], source_id: str
+) -> list[Task]:
+    """Формирует учебные блоки по материалам Вики ФКН, если у программы нет таблицы дедлайнов.
+
+    Сроки не выдумываются (due_at=None, due_date=None): планировщик ставит такие блоки только
+    при наличии свободного времени после задач с реальными сроками.
+    """
+    courses_with_tasks = {t.course for t in existing_tasks}
+    by_course: dict[str, list[Material]] = {}
+    for mat in materials:
+        by_course.setdefault(mat.course, []).append(mat)
+
+    recommendations: list[Task] = []
+    for course, mats in by_course.items():
+        if course in courses_with_tasks:
+            continue
+        links = [m.url for m in mats[:3] if m.url]
+        top_titles = ", ".join(m.title for m in mats[:2])
+        recommendations.append(
+            Task(
+                id=f"{source_id}:study:{len(recommendations) + 1}",
+                title="Разобрать материалы курса",
+                course=course,
+                priority="low",
+                estimated_minutes=45,
+                materials=links,
+                evidence=[
+                    Evidence(
+                        source_id="wiki",
+                        title=f"Вики ФКН · {course}",
+                        quote=(
+                            f"Рекомендация для ежедневного плана по материалам курса "
+                            f"({len(mats)} мат.): {top_titles}."
+                        ),
+                        url=links[0] if links else None,
+                        fetched_at=mats[0].fetched_at,
+                    )
+                ],
+            )
+        )
+        if len(recommendations) >= 3:
+            break
+    return recommendations
+
+
 __all__ = [
     "WikiStudyError",
+    "build_wiki_study_curriculum",
     "clear_wiki_study_cache",
     "get_wiki_catalog",
     "sync_wiki_profile",
