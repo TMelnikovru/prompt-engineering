@@ -4,10 +4,26 @@
 """
 
 import argparse
+import os
+import sys
+from pathlib import Path
 
 import uvicorn
 
 from app.runtime import run
+
+
+def _attach_background_logs() -> None:
+    """В pythonw.exe stdout/stderr равны None — перенаправляем их в .local_data/server.log."""
+    data_dir = Path(".local_data")
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "server.pid").write_text(str(os.getpid()), encoding="ascii")
+    if sys.stdout is None or sys.stderr is None:
+        log_file = (data_dir / "server.log").open("a", encoding="utf-8")
+        if sys.stdout is None:
+            sys.stdout = log_file
+        if sys.stderr is None:
+            sys.stderr = log_file
 
 
 def main():
@@ -15,7 +31,10 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
-    server = uvicorn.Server(uvicorn.Config("app.main:app", host=args.host, port=args.port))
+    _attach_background_logs()
+    server = uvicorn.Server(
+        uvicorn.Config("app.main:app", host=args.host, port=args.port, use_colors=False)
+    )
     run(server.serve())
 
 
