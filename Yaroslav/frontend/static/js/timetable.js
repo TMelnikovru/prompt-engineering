@@ -208,14 +208,19 @@ export function createTimetableController({ getDashboard, getRecommendations }) 
       }
     }
 
-    // 4. Лекции, семинары, курсы и события из Telegram-дайджестов.
-    if (rec && (state.filter === "all" || state.filter === "telegram")) {
+    // 4. Лекции и события из Telegram-дайджестов (разделяем строго по категории).
+    if (rec && (state.filter === "all" || state.filter === "lecture" || state.filter === "event")) {
       for (const item of rec.items || []) {
+        const isLecture = item.category === "lecture";
+        const itemFilter = isLecture ? "lecture" : "event";
+        if (state.filter !== "all" && state.filter !== itemFilter) continue;
+        const itemKind = isLecture ? "telegram" : "event";
+
         const day = item.starts_at ? dateInTz(item.starts_at, tz) : item.start_date;
         if (day && weekSet.has(day)) {
           const tStr = item.starts_at ? timeInTz(item.starts_at, tz) : "";
           byDay.get(day).push({
-            kind: "telegram",
+            kind: itemKind,
             sortTime: tStr || "18:00",
             timeLabel: tStr || item.date_text || "весь день",
             title: item.title,
@@ -227,7 +232,7 @@ export function createTimetableController({ getDashboard, getRecommendations }) 
         const regDay = item.registration_deadline_date;
         if (regDay && weekSet.has(regDay) && regDay !== day) {
           byDay.get(regDay).push({
-            kind: "telegram",
+            kind: itemKind,
             sortTime: "23:50",
             timeLabel: item.registration_deadline_text || "регистрация",
             title: "Регистрация: " + item.title,

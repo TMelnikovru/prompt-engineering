@@ -950,6 +950,7 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1
 .tt-item-class { border-left-color: var(--navy-900); background: var(--sky-100); }
 .tt-item-deadline { border-left-color: var(--orange-400); background: var(--orange-50); }
 .tt-item-telegram { border-left-color: var(--lav-600); background: var(--sky-50); }
+.tt-item-event { border-left-color: var(--amber-600); background: var(--amber-50); }
 .tt-item-plan { border-left-color: var(--green-600); background: var(--done-bg); }
 
 .tt-item-top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: 11px; }
@@ -961,6 +962,7 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1
 }
 .tt-item-deadline .tt-item-badge { color: var(--orange-700); }
 .tt-item-telegram .tt-item-badge { color: var(--lav-800); }
+.tt-item-event .tt-item-badge { color: var(--amber-800); }
 .tt-item-plan .tt-item-badge { color: var(--done-ink); }
 .tt-item-del {
   display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0;
