@@ -286,7 +286,7 @@
               <p class="view-lead" id="sources-lead"></p>
             </div>
           </div>
-          <p class="settings-hint">DSBA загружается по данным профиля и обновляется автоматически.</p>
+          <p class="settings-hint">Вики ФКН и Telegram-каналы ФКН загружаются по данным профиля и обновляются автоматически.</p>
           <ul class="source-grid" id="source-grid"></ul>
           <div class="callout">
             <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#info"></use></svg>
@@ -384,7 +384,7 @@
           <div class="view-heading">
             <div>
               <h1 class="view-title" id="summary-title">Сводка</h1>
-              <p class="view-lead">Обзор выбранного примера или последняя ИИ-сводка учебных страниц в реальном режиме.</p>
+              <p class="view-lead">Последняя сводка учебных материалов и плана.</p>
             </div>
             <button class="button button-ghost" id="summary-refresh" type="button">Обновить сводку</button>
           </div>
@@ -510,7 +510,7 @@
               <div><dt>Подгруппа</dt><dd id="account-view-sub"></dd></div>
               <div><dt>Дисциплины</dt><dd id="account-view-subjects"></dd></div>
             </dl>
-            <p class="settings-hint">Имя и выбор источника хранятся в этом браузере. Для настоящих заданий выбери DSBA Online в профиле.</p>
+            <p class="settings-hint">Имя и учебный профиль хранятся в этом браузере. Задания и материалы загружаются с Вики ФКН.</p>
             <button class="button button-primary" id="edit-profile-button" type="button">Изменить профиль</button>
             <button class="button button-ghost" id="logout-button" type="button">Выйти</button>
           </div>
@@ -529,15 +529,15 @@
       </svg>
       <span class="eyebrow">Вааась, давай знакомиться</span>
       <h2 class="signup-title" id="signup-title">Вход в учебного агента</h2>
-      <p class="settings-hint">{% if fake_enabled %}Начни с примера или выбери свою группу DSBA Online.{% else %}Выбери свою группу DSBA Online.{% endif %}</p>
+      <p class="settings-hint">{% if fake_enabled %}Начни с демонстрации или выбери свою программу и группу на Вики ФКН.{% else %}Выбери свою программу, курс и группу на Вики ФКН.{% endif %}</p>
       <fieldset class="signup-fields" id="signup-fields">
         <label class="field signup-wide">ФИО
           <input class="input" name="name" id="signup-name" type="text" autocomplete="name" placeholder="Иванов Иван Иванович" required minlength="5" maxlength="200">
         </label>
-        <label class="field signup-wide">Источник данных
+        <label class="field signup-wide"{% if not fake_enabled %} hidden{% endif %}>Источник данных
           <select class="input" name="data_source" id="signup-data-source">
-            {% if fake_enabled %}<option value="fake">Фейк-данные — посмотреть возможности</option>{% endif %}
-            <option value="live">DSBA Online — моя учебная группа</option>
+            {% if fake_enabled %}<option value="fake">Демонстрация — посмотреть возможности</option>{% endif %}
+            <option value="live">Вики ФКН — моя учебная группа</option>
           </select>
         </label>
         <fieldset class="signup-fields signup-wide" id="signup-dsba-fields" hidden disabled>
@@ -550,13 +550,13 @@
         <label class="field">Группа
           <select class="input" name="group" id="signup-group" aria-label="Группа"></select>
         </label>
-        <label class="field signup-wide">Подгруппа
+        <label class="field signup-wide" hidden>Подгруппа
           <select class="input" name="sub" id="signup-sub" aria-label="Подгруппа"></select>
         </label>
-        <p class="settings-hint signup-wide">Без подгруппы доступны материалы всех подгрупп.</p>
+        <p class="settings-hint signup-wide" id="signup-sub-hint" hidden>Без подгруппы доступны материалы всех подгрупп.</p>
         <details class="signup-wide" id="signup-subject-options" hidden>
           <summary>Выбрать дисциплины (необязательно)</summary>
-          <p class="settings-hint">Если ничего не выбрано, используются предметы группы.</p>
+          <p class="settings-hint">Если ничего не выбрано, загружаются курсы твоей программы и курса.</p>
           <div class="signup-subjects" id="signup-subjects"></div>
         </details>
         </fieldset>
@@ -568,7 +568,7 @@
         <button class="button button-ghost" id="signup-cancel" type="button" hidden>Отмена</button>
         <button class="button button-primary signup-submit" id="signup-submit" type="submit">Войти</button>
       </div>
-      <p class="settings-hint">Имя остаётся в браузере. Для DSBA передаются только параметры учебной группы.</p>
+      <p class="settings-hint">Имя хранится только в браузере. По выбранной программе, курсу и группе ВАСЯ загружает актуальные материалы и дедлайны с Вики ФКН.</p>
     </form>
   </dialog>
 

@@ -1038,7 +1038,8 @@ def score_and_rank_events(
     wanted_topics = {item.strip().lower() for item in (interests or []) if item.strip()}
     program_low = (program or "").lower()
     dsba_profile = any(
-        k in program_low for k in ("dsba", "пад", "анализ данных", "пми", "пи", "фкн")
+        k in program_low
+        for k in ("dsba", "pad", "пад", "анализ данных", "ami", "пми", "se", "пи", "compds", "фкн")
     )
 
     ranked: list[RecommendedEvent] = []

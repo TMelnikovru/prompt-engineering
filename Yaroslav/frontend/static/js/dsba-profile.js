@@ -9,7 +9,7 @@ export function normalizeName(value) {
 
 export function validSavedSelection(value) {
   const s = value?.selection;
-  return !!(value && /^dsba:[a-f0-9]{32}$/.test(value.source_id) && s
+  return !!(value && /^(wiki|dsba):[a-f0-9]{32}$/.test(value.source_id) && s
     && typeof s.program === "string" && /^[a-z0-9-]+$/.test(s.program)
     && Number.isInteger(s.year) && s.year >= 1 && s.year <= 6
     && typeof s.group === "string" && typeof s.sub === "string"

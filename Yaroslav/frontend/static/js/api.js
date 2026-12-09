@@ -9,12 +9,15 @@ export class ApiError extends Error {
   }
 }
 
-export async function fetchDashboard(scenario = "default", dsbaSourceId = null, options = {}) {
+export async function fetchDashboard(scenario = "default", profileSourceId = null, options = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
   try {
     const query = new URLSearchParams({ scenario });
-    if (dsbaSourceId) query.set("dsba_source_id", dsbaSourceId);
+    if (profileSourceId) {
+      if (profileSourceId.startsWith("wiki:")) query.set("wiki_source_id", profileSourceId);
+      else query.set("dsba_source_id", profileSourceId);
+    }
     const fake = options.dataSource === "fake";
     if (fake) query.set("data_source", "fake");
     // План дня считается на сервере и для реальных заданий: передаём время и отметки «Готово».
@@ -46,30 +49,32 @@ export async function fetchDashboard(scenario = "default", dsbaSourceId = null, 
   }
 }
 
-async function dsbaRequest(path, options = {}) {
+async function studyRequest(path, options = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 90000);
   try {
     const response = await fetch(path, { ...options, signal: controller.signal });
     const body = await response.json();
     if (!response.ok && !body.source_id) {
-      throw new ApiError(body.error?.message || "DSBA временно недоступен.", response.status);
+      throw new ApiError(body.error?.message || "Вики ФКН временно недоступна.", response.status);
     }
     return body;
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    throw new ApiError("Не получилось получить данные DSBA. Попробуй ещё раз.");
+    throw new ApiError("Не получилось получить данные с Вики ФКН. Попробуй ещё раз.");
   } finally {
     clearTimeout(timeout);
   }
 }
 
-export const fetchDsbaCatalog = () => dsbaRequest("/api/v1/integrations/dsba/catalog");
-export const syncDsba = (selection) => dsbaRequest("/api/v1/integrations/dsba/sync", {
+export const fetchWikiCatalog = () => studyRequest("/api/v1/integrations/wiki/catalog");
+export const syncWikiProfile = (selection) => studyRequest("/api/v1/integrations/wiki/profile/sync", {
   method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
   body: JSON.stringify(selection),
 });
-export const fetchDocuments = (sourceId) => dsbaRequest(
+export const fetchDsbaCatalog = fetchWikiCatalog;
+export const syncDsba = syncWikiProfile;
+export const fetchDocuments = (sourceId) => studyRequest(
   "/api/v1/documents?" + new URLSearchParams({ source_id: sourceId, limit: "100" }),
 );
 

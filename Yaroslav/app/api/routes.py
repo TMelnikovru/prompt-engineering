@@ -14,6 +14,7 @@ from app.services.dsba import dsba_materials, dsba_tasks, task_sort_key
 from app.services.fake_data import get_fake_dashboard
 from app.services.library import list_sources
 from app.services.planner import build_plan
+from app.services.wiki_study import wiki_study_snapshot
 
 router = APIRouter(prefix="/api/v1", tags=["dashboard"])
 
@@ -40,6 +41,7 @@ router = APIRouter(prefix="/api/v1", tags=["dashboard"])
 async def dashboard(
     request: Request,
     scenario: PreviewScenario = PreviewScenario.DEFAULT,
+    wiki_source_id: str | None = Query(default=None, pattern=r"^wiki:[0-9a-f]{32}$"),
     dsba_source_id: str | None = Query(default=None, pattern=r"^dsba:[0-9a-f]{32}$"),
     data_source: Literal["live", "fake"] = "live",
     available_minutes: int = Query(default=120, ge=0, le=720),
@@ -81,38 +83,68 @@ async def dashboard(
         return get_fake_dashboard(settings, available_minutes, set(completed.split(",")))
     result = get_dashboard(settings, scenario)
     database = request.app.state.database
-    if database is not None and not settings.demo_mode:
-        try:
-            stored_sources = await list_sources(database)
-            visible = [
-                s for s in stored_sources if s["kind"] != "dsba" or s["id"] == dsba_source_id
-            ]
-            for stored in visible:
+    if not settings.demo_mode:
+        total = 0
+        connected_any = False
+        if database is not None:
+            try:
+                stored_sources = await list_sources(database)
+                visible = [
+                    s
+                    for s in stored_sources
+                    if s["kind"] not in {"dsba", "wiki_study"}
+                    or s["id"] in {dsba_source_id, wiki_source_id}
+                ]
+                for stored in visible:
+                    for index, source in enumerate(result.sources):
+                        if source.id == stored["id"] or (
+                            source.id == "wiki" and stored["id"] == wiki_source_id
+                        ):
+                            result.sources[index] = Source.model_validate(stored)
+                if dsba_source_id:
+                    result.tasks = await dsba_tasks(database, dsba_source_id)
+                    result.materials = await dsba_materials(database, dsba_source_id)
+                lms_tasks = await dsba_tasks(database, "smartlms", kind="smartlms")
+                result.tasks = sorted([*result.tasks, *lms_tasks], key=task_sort_key)
+                total = sum(s["document_count"] for s in visible)
+                connected_any = any(s["status"] == "connected" for s in visible)
+            except SQLAlchemyError:
+                result.meta.notice = "Хранилище источников временно недоступно."
+
+        # Вики ФКН работает и с PostgreSQL, и в памяти процесса (если БД не подключена).
+        if wiki_source_id:
+            wiki_tasks, wiki_materials, wiki_source = await wiki_study_snapshot(
+                database, wiki_source_id
+            )
+            if wiki_tasks:
+                result.tasks = sorted([*result.tasks, *wiki_tasks], key=task_sort_key)
+            if wiki_materials:
+                result.materials = [*result.materials, *wiki_materials]
+            if wiki_source is not None:
                 for index, source in enumerate(result.sources):
-                    if source.id == stored["id"] or (
-                        source.id == "dsba" and stored["id"] == dsba_source_id
-                    ):
-                        result.sources[index] = Source.model_validate(stored)
-            if dsba_source_id:
-                result.tasks = await dsba_tasks(database, dsba_source_id)
-                result.materials = await dsba_materials(database, dsba_source_id)
-            # SmartLMS — личная ссылка владельца сервера, поэтому показывается всегда.
-            lms_tasks = await dsba_tasks(database, "smartlms", kind="smartlms")
-            result.tasks = sorted([*result.tasks, *lms_tasks], key=task_sort_key)
-            if result.tasks:
-                now = datetime.now(ZoneInfo(settings.timezone))
-                done = {item for item in completed.split(",") if item}
-                result.tasks, result.plan = build_plan(result.tasks, now, available_minutes, done)
-            total = sum(s["document_count"] for s in visible)
-            if total or result.tasks or any(s["status"] == "connected" for s in visible):
-                result.meta.mode = "live"
+                    if source.id == "wiki":
+                        result.sources[index] = wiki_source
+                        break
+                connected_any = connected_any or wiki_source.status in {"connected", "partial"}
+
+        if result.tasks:
+            now = datetime.now(ZoneInfo(settings.timezone))
+            done = {item for item in completed.split(",") if item}
+            result.tasks, result.plan = build_plan(result.tasks, now, available_minutes, done)
+
+        if total or result.tasks or result.materials or connected_any:
+            result.meta.mode = "live"
+            if wiki_source_id:
+                result.meta.notice = (
+                    f"Загружено с Вики ФКН: заданий {len(result.tasks)}, "
+                    f"материалов {len(result.materials)} (только твоя программа и группа). "
+                    "Приоритеты и длительность в плане — рекомендации."
+                )
+            else:
                 result.meta.notice = (
                     f"В библиотеке {total} записей из подключённых источников. "
-                    "Задания DSBA относятся к выбранной группе, SmartLMS — к владельцу сервера. "
                     "Приоритеты и длительность — рекомендации."
                 )
-        except SQLAlchemyError:
-            result.meta.notice = "Хранилище источников временно недоступно."
     return result
 
 

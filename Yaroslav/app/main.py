@@ -12,6 +12,7 @@ from app.api.dsba import router as dsba_router
 from app.api.ingestion import router as ingestion_router
 from app.api.recommendations import router as recommendations_router
 from app.api.routes import router
+from app.api.wiki_study import router as wiki_study_router
 from app.config import Settings
 from app.db.session import Database
 from app.services.fake_data import FAKE_MATERIALS
@@ -50,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.database = None
     application.include_router(router)
     application.include_router(dsba_router)
+    application.include_router(wiki_study_router)
     application.include_router(ingestion_router)
     application.include_router(recommendations_router)
     static_root = ROOT / "frontend" / "static"

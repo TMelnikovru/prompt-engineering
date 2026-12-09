@@ -25,6 +25,23 @@
             }
           },
           {
+            "name": "wiki_source_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^wiki:[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wiki Source Id"
+            }
+          },
+          {
             "name": "dsba_source_id",
             "in": "query",
             "required": false,
@@ -305,6 +322,118 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/wiki/catalog": {
+      "get": {
+        "tags": [
+          "Вики ФКН"
+        ],
+        "summary": "Каталог программ, курсов, групп и предметов с Вики ФКН",
+        "description": "Читает актуальную таблицу курсов бакалавриата с главной страницы «Wiki ФКН» (ПАД, ПМИ, ПИ, КНАД, ЭАД и др.). Работает напрямую без сторонних сайтов и без БД.",
+        "operationId": "catalog_api_v1_integrations_wiki_catalog_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiCatalog"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/wiki/profile/sync": {
+      "post": {
+        "tags": [
+          "Вики ФКН"
+        ],
+        "summary": "Подключить выбранную программу, курс и группу с Вики ФКН",
+        "description": "Загружает только курсы выбранной программы и курса, а из таблиц по группам извлекает дедлайны и ссылки строго для указанной группы. Работает и с PostgreSQL, и без базы данных (в памяти процесса).",
+        "operationId": "sync_profile_api_v1_integrations_wiki_profile_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WikiSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiStudySyncResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/WikiStudySyncResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    }
+                  ],
+                  "title": "Response 502 Sync Profile Api V1 Integrations Wiki Profile Sync Post"
                 }
               }
             }
@@ -2736,6 +2865,239 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WikiCatalog": {
+        "properties": {
+          "academic_year": {
+            "type": "string",
+            "title": "Academic Year"
+          },
+          "source_name": {
+            "type": "string",
+            "title": "Source Name",
+            "default": "Вики ФКН"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url",
+            "default": "https://wiki.cs.hse.ru/Wiki_%D0%A4%D0%9A%D0%9D"
+          },
+          "programs": {
+            "items": {
+              "$ref": "#/components/schemas/WikiProgram"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Programs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "academic_year",
+          "programs"
+        ],
+        "title": "WikiCatalog"
+      },
+      "WikiProgram": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/WikiYear"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Years"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "title",
+          "years"
+        ],
+        "title": "WikiProgram"
+      },
+      "WikiSelection": {
+        "properties": {
+          "program": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9-]+$",
+            "title": "Program"
+          },
+          "year": {
+            "type": "integer",
+            "maximum": 6.0,
+            "minimum": 1.0,
+            "title": "Year"
+          },
+          "group": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Group",
+            "default": ""
+          },
+          "sub": {
+            "type": "string",
+            "maxLength": 8,
+            "title": "Sub",
+            "default": ""
+          },
+          "subjects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Subjects"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "program",
+          "year"
+        ],
+        "title": "WikiSelection"
+      },
+      "WikiStudySyncResult": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created": {
+            "type": "integer",
+            "title": "Created"
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          },
+          "errors": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Errors"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          },
+          "scope": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Scope"
+          },
+          "source_id": {
+            "type": "string",
+            "title": "Source Id"
+          },
+          "cached": {
+            "type": "boolean",
+            "title": "Cached",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "status",
+          "created",
+          "updated",
+          "unchanged",
+          "errors",
+          "has_more",
+          "scope",
+          "source_id"
+        ],
+        "title": "WikiStudySyncResult"
+      },
+      "WikiYear": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "maximum": 6.0,
+            "minimum": 1.0,
+            "title": "Year"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "subgroups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Subgroups"
+          },
+          "subjects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Subjects"
+          },
+          "names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Names"
+          },
+          "pages": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Pages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "year",
+          "label",
+          "groups",
+          "subjects",
+          "names"
+        ],
+        "title": "WikiYear"
       }
     }
   }

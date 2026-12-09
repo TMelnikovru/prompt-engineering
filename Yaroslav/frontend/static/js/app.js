@@ -1202,7 +1202,7 @@ window.addEventListener("offline", () => {
 window.addEventListener("online", loadDashboard);
 document.fonts?.ready.then(moveIndicator);
 const recommendationsController = createRecommendationsController({
-  getProgram: () => savedDsbaSelection()?.program || "",
+  getProgram: () => savedDsbaSelection()?.selection?.program || "",
   onToast: (title, text, tone) => toast(title, text, tone),
 });
 const profileController = setupDsba(async (sourceId, resetPersonal, dataSource) => {

@@ -55,7 +55,7 @@ export function setupDsba(onConnected) {
   let resumeTimer = null;
 
   function validResult(result) {
-    return /^dsba:[a-f0-9]{32}$/.test(result.source_id)
+    return /^(wiki|dsba):[a-f0-9]{32}$/.test(result.source_id)
       && ["success", "partial", "failed"].includes(result.status);
   }
 
@@ -113,6 +113,10 @@ export function setupDsba(onConnected) {
     options(sub, (y?.subgroups || []).map((value) => [value, value]), "Все доступные");
     sub.disabled = !y?.subgroups.length;
     sub.value = selection?.sub || "";
+    const subWrap = sub.closest("label");
+    if (subWrap) subWrap.hidden = !y?.subgroups.length;
+    const subHint = document.querySelector("#signup-sub-hint");
+    if (subHint) subHint.hidden = !y?.subgroups.length;
     subjectsList.replaceChildren(...(y?.subjects || []).map((id) => {
       const label = document.createElement("label");
       const input = document.createElement("input");
@@ -135,17 +139,17 @@ export function setupDsba(onConnected) {
   }
 
   function renderSourceForm() {
-    const fake = dataSource.value === "fake";
+    const fake = FAKE_ENABLED && dataSource.value === "fake";
     fields.disabled = submitting;
     dsbaFields.hidden = fake;
     dsbaFields.disabled = fake || !catalog || submitting;
     submit.disabled = submitting || (!fake && !catalog);
     retry.hidden = fake || !!catalog || !!loadingCatalog;
     message.textContent = fake
-      ? "Покажем вымышленные задания, дедлайны, материалы и план на сегодня."
-      : catalog ? "После входа задания и материалы DSBA загрузятся автоматически."
-        : loadingCatalog ? "Загружаем программы и группы DSBA…"
-          : "Нужно загрузить список программ DSBA. Повторите попытку.";
+      ? "Покажем демонстрационные задания, дедлайны, материалы и план на сегодня."
+      : catalog ? "После входа курсы, материалы и дедлайны с Вики ФКН загрузятся автоматически."
+        : loadingCatalog ? "Загружаем программы и группы с Вики ФКН…"
+          : "Нужно загрузить список программ с Вики ФКН. Повторите попытку.";
   }
 
   async function loadCatalog() {
@@ -154,18 +158,19 @@ export function setupDsba(onConnected) {
       dsbaFields.disabled = true;
       submit.disabled = true;
       retry.hidden = true;
-      message.textContent = "Загружаем программы и группы DSBA…";
+      message.textContent = "Загружаем программы и группы с Вики ФКН…";
       try {
         catalog = catalog || await fetchDsbaCatalog();
-        options(program, catalog.programs.map((p) => [p.id, p.name]), "Выберите программу");
-        program.value = saved?.selection.program || "";
-        fillYear(saved?.selection);
+        options(program, catalog.programs.map((p) => [p.id, p.title || p.name]), "Выберите программу");
+        const savedProg = saved?.selection.program === "dsba" ? "pad" : saved?.selection.program;
+        program.value = savedProg || "";
+        fillYear(saved?.selection ? { ...saved.selection, program: savedProg } : null);
         dsbaFields.disabled = false;
-        message.textContent = "После входа задания и материалы загрузятся автоматически.";
+        message.textContent = "После входа курсы, материалы и дедлайны с Вики ФКН загрузятся автоматически.";
       } catch (e) {
         catalog = null;
         showError(e.message);
-        message.textContent = "Не удалось загрузить список программ. Повторите попытку.";
+        message.textContent = "Не удалось загрузить список программ с Вики ФКН. Повторите попытку.";
         retry.hidden = false;
       }
     })();
@@ -192,7 +197,7 @@ export function setupDsba(onConnected) {
     try {
       const result = await syncDsba(choice.selection);
       if (token !== revision) return;
-      if (!validResult(result)) throw new Error("Не удалось обновить DSBA.");
+      if (!validResult(result)) throw new Error("Не удалось обновить Вики ФКН.");
       const changed = choice.source_id !== result.source_id;
       saved = { ...choice, source_id: result.source_id };
       profile = { ...profile, dsba: saved };
@@ -240,7 +245,7 @@ export function setupDsba(onConnected) {
       subjects: [...subjectsList.querySelectorAll("input:checked")].map((input) => input.value),
     });
     if (!fake && !selection) {
-      showError("Выберите программу, курс и группу из списка DSBA.");
+      showError("Выберите программу, курс и группу из каталога Вики ФКН.");
       return;
     }
     submitting = true;
