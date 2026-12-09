@@ -18,6 +18,7 @@ htmlcov/
 *.session-wal
 *.session-shm
 runtime/
+.local_data/
 node_modules/
 .DS_Store
 .idea/

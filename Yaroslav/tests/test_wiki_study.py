@@ -289,3 +289,58 @@ def test_program_without_deadlines_gets_daily_study_curriculum(monkeypatch):
         assert dash["tasks"]
         assert dash["plan"]["blocks"]
         assert dash["tasks"][0]["title"] == "Разобрать материалы курса"
+
+
+def test_local_persistence_survives_restart_without_database(monkeypatch, tmp_path):
+    from app.services.wiki_study import load_persisted_profiles
+
+    clear_wiki_study_cache()
+    pages = {
+        "Wiki ФКН": CATALOG_HTML,
+        "C++ Programming Language DSBA 2026/2027": CPP_HTML,
+        "Discrete Mathematics 1 DSBA 2026/2027": DM1_HTML,
+        "Calculus 1 DSBA 2026/2027": CALC_HTML,
+        "LAaG DSBA 2026/2027": "<p>LAaG</p>",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = request.url.params.get("page", "")
+        html = pages.get(page)
+        if html is None:
+            return httpx.Response(200, json={"error": {"code": "missingtitle"}})
+        return httpx.Response(200, json={"parse": {"title": page, "text": html}})
+
+    real_client = httpx.AsyncClient
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr("app.connectors.wiki_study.httpx.AsyncClient", mock_client)
+
+    settings = Settings(
+        _env_file=None,
+        demo_mode=False,
+        fake_data_enabled=False,
+        database_url=None,
+        local_data_dir=tmp_path,
+        local_persistence=True,
+        local_auto_refresh=False,
+    )
+    with TestClient(create_app(settings)) as api:
+        sync_res = api.post(
+            "/api/v1/integrations/wiki/profile/sync",
+            json={"program": "pad", "year": 1, "group": "262", "sub": "", "subjects": []},
+        )
+        assert sync_res.status_code == 200
+        sid = sync_res.json()["source_id"]
+
+    assert (tmp_path / "wiki_profiles.json").is_file()
+    # Имитируем полный перезапуск процесса: очищаем память и поднимаем приложение заново.
+    clear_wiki_study_cache()
+    assert load_persisted_profiles(settings) == 1
+    with TestClient(create_app(settings)) as api:
+        dash = api.get(f"/api/v1/dashboard?wiki_source_id={sid}").json()
+        assert dash["meta"]["mode"] == "live"
+        assert any(t["title"] == "Contest 6" for t in dash["tasks"])
+        assert any(t["title"] == "HW2c" for t in dash["tasks"])

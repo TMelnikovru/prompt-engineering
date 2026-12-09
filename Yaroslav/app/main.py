@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from hashlib import sha256
 from pathlib import Path
 
@@ -16,8 +17,30 @@ from app.api.wiki_study import router as wiki_study_router
 from app.config import Settings
 from app.db.session import Database
 from app.services.fake_data import FAKE_MATERIALS
+from app.services.recommendations import fetch_live_public_posts, load_persisted_telegram_cache
+from app.services.wiki_study import load_persisted_profiles, refresh_persisted_wiki_profiles
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+async def _local_auto_refresh_loop(database: Database | None, settings: Settings) -> None:
+    """Фоново обновляет публичные Telegram-каналы и сохранённые профили Вики ФКН."""
+    await asyncio.sleep(5)
+    while True:
+        try:
+            if (
+                settings.telegram_public_channels
+                and settings.telegram_recommendations_live_fallback
+            ):
+                await fetch_live_public_posts(
+                    list(settings.telegram_public_channels), settings, force_refresh=True
+                )
+            await refresh_persisted_wiki_profiles(database, settings)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        await asyncio.sleep(settings.local_refresh_interval_seconds)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -27,9 +50,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(application: FastAPI):
         database = Database(resolved_settings) if resolved_settings.database_url else None
         application.state.database = database
+        load_persisted_profiles(resolved_settings)
+        load_persisted_telegram_cache(resolved_settings)
+        refresh_task: asyncio.Task | None = None
+        if resolved_settings.local_auto_refresh and not resolved_settings.demo_mode:
+            refresh_task = asyncio.create_task(
+                _local_auto_refresh_loop(database, resolved_settings)
+            )
         try:
             yield
         finally:
+            if refresh_task is not None:
+                refresh_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await refresh_task
             if database is not None:
                 await database.close()
             application.state.database = None

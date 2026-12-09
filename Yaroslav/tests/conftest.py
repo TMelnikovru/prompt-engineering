@@ -34,6 +34,13 @@ def first_line(process, timeout: float) -> str:
         raise AssertionError("Mock server did not start") from None
 
 
+@pytest.fixture(autouse=True)
+def isolate_local_persistence(monkeypatch):
+    """Тесты не читают и не перезаписывают локальный кеш .local_data и не запускают фоновый цикл."""
+    monkeypatch.setenv("HSE_LOCAL_PERSISTENCE", "false")
+    monkeypatch.setenv("HSE_LOCAL_AUTO_REFRESH", "false")
+
+
 @pytest.fixture
 def ingestion_url():
     value = os.getenv("HSE_TEST_DATABASE_URL")

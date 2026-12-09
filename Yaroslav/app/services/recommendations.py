@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -332,6 +334,7 @@ class PostInput:
 @dataclass
 class _LiveCacheEntry:
     fetched_at: float
+    synced_utc: datetime
     posts: list[PostInput]
     statuses: list[ChannelStatus]
 
@@ -341,6 +344,95 @@ _LIVE_CACHE: dict[tuple[str, ...], _LiveCacheEntry] = {}
 
 def clear_live_cache() -> None:
     _LIVE_CACHE.clear()
+
+
+def _telegram_cache_file(settings: Settings) -> Path:
+    return settings.local_data_dir / "telegram_channels.json"
+
+
+def _save_telegram_cache_to_disk(settings: Settings) -> None:
+    if not settings.local_persistence:
+        return
+    try:
+        target = _telegram_cache_file(settings)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            ",".join(key): {
+                "synced_utc": entry.synced_utc.isoformat(),
+                "statuses": [s.model_dump(mode="json") for s in entry.statuses],
+                "posts": [
+                    {
+                        "external_id": p.external_id,
+                        "source_id": p.source_id,
+                        "channel_id": p.channel_id,
+                        "channel_title": p.channel_title,
+                        "url": p.url,
+                        "text": p.text,
+                        "published_at": p.published_at.isoformat(),
+                        "links": p.links,
+                        "line_links": {str(k): v for k, v in p.line_links.items()},
+                    }
+                    for p in entry.posts
+                ],
+            }
+            for key, entry in _LIVE_CACHE.items()
+        }
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(target)
+    except OSError:
+        pass
+
+
+def load_persisted_telegram_cache(settings: Settings) -> int:
+    """Загружает сохранённый кеш Telegram-каналов с диска после перезапуска приложения."""
+    if not settings.local_persistence:
+        return 0
+    target = _telegram_cache_file(settings)
+    if not target.is_file():
+        return 0
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return 0
+        now_mono = time.monotonic()
+        now_utc = datetime.now(UTC)
+        loaded = 0
+        for key_str, entry in raw.items():
+            key = tuple(item for item in key_str.split(",") if item)
+            if not key or key in _LIVE_CACHE or not isinstance(entry, dict):
+                continue
+            synced_utc = datetime.fromisoformat(entry["synced_utc"]).astimezone(UTC)
+            age = max(0.0, (now_utc - synced_utc).total_seconds())
+            posts = [
+                PostInput(
+                    external_id=str(p["external_id"]),
+                    source_id=str(p["source_id"]),
+                    channel_id=str(p["channel_id"]),
+                    channel_title=str(p["channel_title"]),
+                    url=str(p["url"]),
+                    text=str(p["text"]),
+                    published_at=datetime.fromisoformat(p["published_at"]).astimezone(UTC),
+                    links=list(p.get("links") or []),
+                    line_links={
+                        int(k): v
+                        for k, v in (p.get("line_links") or {}).items()
+                        if str(k).isdigit()
+                    },
+                )
+                for p in entry.get("posts", [])
+            ]
+            statuses = [ChannelStatus.model_validate(s) for s in entry.get("statuses", [])]
+            _LIVE_CACHE[key] = _LiveCacheEntry(
+                fetched_at=now_mono - age,
+                synced_utc=synced_utc,
+                posts=posts,
+                statuses=statuses,
+            )
+            loaded += 1
+        return loaded
+    except (OSError, ValueError, KeyError):
+        return 0
 
 
 def _month_number(word: str) -> int | None:
@@ -1377,11 +1469,17 @@ async def fetch_live_public_posts(
         statuses.append(status)
 
     if client is None and ttl > 0:
-        _LIVE_CACHE[normalized] = _LiveCacheEntry(
-            fetched_at=time.monotonic(),
-            posts=list(all_posts),
-            statuses=[s.model_copy() for s in statuses],
-        )
+        if all_posts or cached is None:
+            _LIVE_CACHE[normalized] = _LiveCacheEntry(
+                fetched_at=time.monotonic(),
+                synced_utc=datetime.now(UTC),
+                posts=list(all_posts),
+                statuses=[s.model_copy() for s in statuses],
+            )
+            _save_telegram_cache_to_disk(settings)
+        elif cached is not None:
+            # Если сеть временно недоступна, сохраняем последний успешный снимок с диска.
+            return list(cached.posts), [s.model_copy() for s in cached.statuses]
     return all_posts, statuses
 
 

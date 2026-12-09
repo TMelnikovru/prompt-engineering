@@ -103,6 +103,12 @@ class Settings(BaseSettings):
     telegram_public_interval_seconds: int = Field(default=600, ge=60)
     telegram_recommendations_cache_seconds: int = Field(default=600, ge=0, le=86400)
     telegram_recommendations_live_fallback: bool = True
+    # Локальное хранение кеша Вики ФКН и Telegram-каналов на диске (без PostgreSQL)
+    # и фоновое автообновление внутри веб-процесса.
+    local_data_dir: Path = Path(".local_data")
+    local_persistence: bool = True
+    local_auto_refresh: bool = True
+    local_refresh_interval_seconds: int = Field(default=600, ge=60, le=86400)
     # Бот @BotFather: группы, куда он добавлен, напоминания и /plan владельцу.
     telegram_bot_token: SecretStr | None = Field(default=None, repr=False)
     telegram_bot_owner: str | None = None

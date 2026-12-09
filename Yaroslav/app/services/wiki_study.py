@@ -8,9 +8,11 @@
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import select, update
@@ -63,6 +65,87 @@ _MEMORY_PROFILES: dict[str, _MemoryProfile] = {}
 def clear_wiki_study_cache() -> None:
     _CATALOG_CACHE.clear()
     _MEMORY_PROFILES.clear()
+
+
+def _profiles_file(settings: Settings) -> Path:
+    return settings.local_data_dir / "wiki_profiles.json"
+
+
+def _save_profiles_to_disk(settings: Settings) -> None:
+    if not settings.local_persistence:
+        return
+    try:
+        target = _profiles_file(settings)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            sid: {
+                "source_id": p.source_id,
+                "selection": p.selection.model_dump(),
+                "program_name": p.program_name,
+                "synced_at": p.synced_at.isoformat(),
+                "status": p.status,
+                "tasks": [t.model_dump(mode="json") for t in p.tasks],
+                "materials": [m.model_dump(mode="json") for m in p.materials],
+                "document_count": p.document_count,
+                "errors": p.errors,
+                "scope": p.scope,
+            }
+            for sid, p in _MEMORY_PROFILES.items()
+        }
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(target)
+    except OSError:
+        pass
+
+
+def load_persisted_profiles(settings: Settings) -> int:
+    """Загружает сохранённые профили Вики ФКН с диска после перезапуска приложения."""
+    if not settings.local_persistence:
+        return 0
+    target = _profiles_file(settings)
+    if not target.is_file():
+        return 0
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return 0
+        loaded = 0
+        for sid, entry in raw.items():
+            if not isinstance(entry, dict) or sid in _MEMORY_PROFILES:
+                continue
+            profile = _MemoryProfile(
+                source_id=str(entry["source_id"]),
+                selection=WikiSelection.model_validate(entry["selection"]),
+                program_name=str(entry.get("program_name") or ""),
+                synced_at=datetime.fromisoformat(entry["synced_at"]),
+                status=str(entry.get("status") or "success"),
+                tasks=[Task.model_validate(t) for t in entry.get("tasks", [])],
+                materials=[Material.model_validate(m) for m in entry.get("materials", [])],
+                document_count=int(entry.get("document_count") or 0),
+                errors=list(entry.get("errors") or []),
+                scope=dict(entry.get("scope") or {}),
+            )
+            _MEMORY_PROFILES[sid] = profile
+            loaded += 1
+        return loaded
+    except (OSError, ValueError, KeyError):
+        return 0
+
+
+async def refresh_persisted_wiki_profiles(database: Database | None, settings: Settings) -> int:
+    """Фоново обновляет все сохранённые профили Вики ФКН."""
+    if not _MEMORY_PROFILES:
+        load_persisted_profiles(settings)
+    selections = [p.selection for p in list(_MEMORY_PROFILES.values())]
+    updated = 0
+    for sel in selections:
+        try:
+            await sync_wiki_profile(database, settings, sel, force=True)
+            updated += 1
+        except Exception:
+            continue
+    return updated
 
 
 async def get_wiki_catalog(settings: Settings, *, force: bool = False) -> WikiCatalog:
@@ -202,6 +285,7 @@ async def sync_wiki_profile(
     _store_memory_profile(
         selection, program_name, batch.records, status, batch.errors, scope, finished_at
     )
+    _save_profiles_to_disk(settings)
 
     # Если PostgreSQL не настроен, работаем полностью из памяти без ошибки 503.
     if database is None:
@@ -451,6 +535,8 @@ __all__ = [
     "build_wiki_study_curriculum",
     "clear_wiki_study_cache",
     "get_wiki_catalog",
+    "load_persisted_profiles",
+    "refresh_persisted_wiki_profiles",
     "sync_wiki_profile",
     "wiki_study_documents",
     "wiki_study_snapshot",
