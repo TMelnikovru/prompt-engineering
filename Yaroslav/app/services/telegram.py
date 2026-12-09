@@ -11,7 +11,13 @@ from sqlalchemy.dialects.postgresql import insert
 from telethon import errors
 
 from app.config import Settings
-from app.connectors.telegram import TelegramError, fetch_chat, telegram_client, telegram_error
+from app.connectors.telegram import (
+    TelegramError,
+    fetch_chat,
+    resolve_folder_peers,
+    telegram_client,
+    telegram_error,
+)
 from app.db.models import AiArtifact, DocumentVersion, IngestionRun, IngestionSource, SourceDocument
 from app.db.session import Database
 from app.services.analysis import (
@@ -30,6 +36,7 @@ async def sync_telegram(database: Database, settings: Settings) -> dict:
         now, run_id = datetime.now(UTC), uuid4()
         scope = {
             "chats": settings.telegram_chats,
+            "folder": settings.telegram_folder,
             "history_days": settings.telegram_history_days,
             "batch_size": settings.telegram_batch_size,
             "edit_scan_limit": settings.telegram_edit_scan_limit,
@@ -64,10 +71,20 @@ async def sync_telegram(database: Database, settings: Settings) -> dict:
         counts = {"created": 0, "updated": 0, "unchanged": 0}
         failures, completed, has_more = [], 0, False
         try:
-            if not settings.telegram_chats:
+            if not settings.telegram_chats and not settings.telegram_folder:
                 raise TelegramError("telegram_no_chats_selected")
             async with telegram_client(settings) as client:
-                for ref in settings.telegram_chats:
+                target_refs = list(settings.telegram_chats)
+                if settings.telegram_folder:
+                    folder_chats = await resolve_folder_peers(client, settings.telegram_folder)
+                    for item in folder_chats:
+                        ref = item["ref"]
+                        if ref not in target_refs:
+                            target_refs.append(ref)
+                    scope = {**scope, "resolved_chats": target_refs}
+                if not target_refs:
+                    raise TelegramError("telegram_no_chats_selected")
+                for ref in target_refs:
                     try:
                         cursor = cursors.get(ref, {})
                         if cursor.get("history_days") != settings.telegram_history_days:
@@ -184,9 +201,12 @@ async def telegram_context(database: Database, settings: Settings) -> tuple[list
             .limit(1)
         )
         cursors = source.config.get("cursors", {}) if source else {}
+        configured_refs = list(settings.telegram_chats)
+        if settings.telegram_folder and source:
+            configured_refs.extend(source.config.get("resolved_chats", []))
         active_ids = {
             cursors[ref]["chat_id"]
-            for ref in settings.telegram_chats
+            for ref in configured_refs
             if ref in cursors and "chat_id" in cursors[ref]
         }
         rows = (

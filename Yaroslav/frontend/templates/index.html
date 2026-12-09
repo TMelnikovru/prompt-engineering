@@ -50,6 +50,7 @@
         <span class="nav-indicator" id="nav-indicator" aria-hidden="true"></span>
         <nav class="nav-group" aria-label="Учёба">
           <a class="nav-link" href="#today" data-nav="today"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#today"></use></svg>Сегодня</a>
+          <a class="nav-link" href="#recommendations" data-nav="recommendations"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#compass"></use></svg>Курсы и лекции<span class="nav-count" id="nav-rec-count"></span></a>
           <a class="nav-link" href="#tasks" data-nav="tasks"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#tasks"></use></svg>Задания<span class="nav-count" id="nav-task-count"></span></a>
           <a class="nav-link" href="#materials" data-nav="materials"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#doc"></use></svg>Материалы</a>
           <a class="nav-link" href="#summary" data-nav="summary"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#spark"></use></svg>Сводка</a>
@@ -154,6 +155,21 @@
             </section>
           </div>
 
+          <section class="panel" id="today-recommendations-panel" aria-labelledby="today-rec-title">
+            <div class="panel-heading">
+              <div>
+                <h2 class="panel-title" id="today-rec-title">Скоро на ФКН: лекции и курсы</h2>
+                <p class="settings-hint">Рекомендации из дайджестов «ФКН НИУ ВШЭ», «ФКН внеучебка» и каналов ВШЭ.</p>
+              </div>
+              <a class="panel-link" href="#recommendations" id="today-rec-summary">Все рекомендации →</a>
+            </div>
+            <ul class="today-rec-grid" id="today-rec-list"></ul>
+            <div class="empty-state" id="today-rec-empty" hidden>
+              <strong>Ближайших анонсов пока нет</strong>
+              <p>Открой раздел «Курсы и лекции», чтобы обновить каналы или настроить список.</p>
+            </div>
+          </section>
+
           <section class="panel" aria-labelledby="strip-title">
             <div class="panel-heading">
               <h2 class="panel-title" id="strip-title">Источники</h2>
@@ -161,6 +177,81 @@
             </div>
             <ul class="source-strip" id="source-strip"></ul>
           </section>
+        </section>
+
+        <section class="view" id="view-recommendations" data-view="recommendations" tabindex="-1" aria-labelledby="rec-title" hidden>
+          <div class="view-heading">
+            <div>
+              <span class="eyebrow">Дайджесты Telegram · папка «ВШЭ»</span>
+              <h1 class="view-title" id="rec-title">Курсы и лекции</h1>
+              <p class="view-lead">Ближайшие семинары, открытые лекции, курсы и события из каналов «ФКН НИУ ВШЭ», «ФКН внеучебка» и других каналов факультета.</p>
+            </div>
+            <button class="button button-primary" id="rec-refresh" type="button">
+              <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#refresh"></use></svg>
+              <span>Обновить каналы</span>
+            </button>
+          </div>
+
+          <p class="mode-notice" id="rec-notice" role="status" hidden></p>
+
+          <section class="panel rec-controls-panel" aria-label="Каналы и интересы">
+            <div class="rec-subblock">
+              <div class="panel-heading">
+                <h2 class="rec-subhead">Отслеживаемые каналы</h2>
+                <details class="rec-channels-editor">
+                  <summary>Изменить каналы</summary>
+                  <form class="rec-channels-form" id="rec-channels-form">
+                    <label class="field">Публичные каналы Telegram (через запятую)
+                      <input class="input" id="rec-channels-input" type="text" placeholder="@fcs_hse, @fcs_life, @sci_fcs, @cshsedpo, @dsba_hse" autocomplete="off">
+                    </label>
+                    <p class="settings-hint">Открытые каналы читаются сразу без входа. Для закрытых каналов из папки «ВШЭ» на сервере задай HSE_TELEGRAM_FOLDER=ВШЭ.</p>
+                    <div class="rec-channels-form-actions">
+                      <button class="button button-primary rec-btn-sm" type="submit">Применить</button>
+                      <button class="button button-ghost rec-btn-sm" id="rec-channels-reset" type="button">По умолчанию (ФКН)</button>
+                    </div>
+                  </form>
+                </details>
+              </div>
+              <div class="rec-channels-list" id="rec-channels-list"></div>
+            </div>
+
+            <div class="rec-subblock">
+              <h2 class="rec-subhead">Твои интересы — влияют на порядок рекомендаций</h2>
+              <div class="rec-interests" id="rec-interests" role="group" aria-label="Темы интересов"></div>
+            </div>
+          </section>
+
+          <div class="toolbar rec-toolbar">
+            <div class="segmented" role="group" aria-label="Категория событий">
+              <button type="button" data-rec-cat="all" aria-pressed="true">Все</button>
+              <button type="button" data-rec-cat="lecture" aria-pressed="false">Лекции и семинары</button>
+              <button type="button" data-rec-cat="course" aria-pressed="false">Курсы и школы</button>
+              <button type="button" data-rec-cat="workshop" aria-pressed="false">Хакатоны</button>
+              <button type="button" data-rec-cat="event" aria-pressed="false">События</button>
+              <button type="button" data-rec-cat="saved" aria-pressed="false">Избранное</button>
+            </div>
+            <div class="toolbar-group">
+              <label class="search rec-search">
+                <span class="visually-hidden">Поиск по курсам и лекциям</span>
+                <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#search"></use></svg>
+                <input class="input" id="rec-search" type="search" placeholder="Найти лекцию, курс или тему" autocomplete="off">
+              </label>
+              <label class="select-wrap">Горизонт
+                <select class="select" id="rec-horizon">
+                  <option value="">Все предстоящие</option>
+                  <option value="7">Ближайшие 7 дней</option>
+                  <option value="30">Ближайший месяц</option>
+                </select>
+              </label>
+              <button class="button button-ghost rec-btn-sm" id="rec-restore-hidden" type="button" hidden>Показать скрытые</button>
+            </div>
+          </div>
+
+          <div class="rec-grid" id="rec-list"></div>
+          <div class="empty-state" id="rec-empty" hidden>
+            <strong>Подходящих курсов и лекций нет</strong>
+            <p>Попробуй сбросить фильтр, расширить горизонт или нажать «Обновить каналы».</p>
+          </div>
         </section>
 
         <section class="view" id="view-tasks" data-view="tasks" tabindex="-1" aria-labelledby="tasks-title" hidden>

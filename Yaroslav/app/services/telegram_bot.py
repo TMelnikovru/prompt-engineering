@@ -134,6 +134,35 @@ async def plan_message(database: Database, settings: Settings, now: datetime) ->
     return "\n".join(lines)
 
 
+async def events_message(database: Database, settings: Settings, now: datetime) -> str:
+    from app.services.recommendations import get_recommendations
+
+    result = await get_recommendations(database, settings, now=now)
+    items = result.items[:7]
+    zone = ZoneInfo(settings.timezone)
+    if not items:
+        return (
+            "Ближайших курсов и лекций в подключённых каналах пока не найдено.\n"
+            "Проверь список каналов в HSE_TELEGRAM_PUBLIC_CHANNELS."
+        )
+    lines = ["🎓 Рекомендованные курсы и лекции ФКН (из Telegram-дайджестов):"]
+    for item in items:
+        when = (
+            item.starts_at.astimezone(zone).strftime("%d.%m в %H:%M")
+            if item.starts_at
+            else item.start_date.strftime("%d.%m")
+            if item.start_date
+            else item.date_text or "дата уточняется"
+        )
+        reg = (
+            f" · рег. {item.registration_deadline_text}" if item.registration_deadline_text else ""
+        )
+        why = f"\n  {item.reasons[0]}" if item.reasons else ""
+        link = item.details_url or item.source_url
+        lines.append(f"• [{item.category_label}] {item.title}\n  {when}{reg}{why}\n  {link}")
+    return "\n".join(lines)
+
+
 async def process_updates(
     database: Database, settings: Settings, api: BotApi, timeout: int
 ) -> dict:
@@ -164,13 +193,20 @@ async def process_updates(
                 await api.send_message(
                     chat_id,
                     "Готово: напоминания о сроках будут приходить сюда. "
-                    "Команда /plan — план на сегодня.",
+                    "Команды: /plan — план на сегодня, "
+                    "/events — ближайшие лекции и курсы из каналов ФКН.",
                 )
             elif text.startswith("/plan"):
                 now = datetime.now(ZoneInfo(settings.timezone))
                 await api.send_message(chat_id, await plan_message(database, settings, now))
+            elif text.startswith(("/events", "/courses", "/lectures")):
+                now = datetime.now(ZoneInfo(settings.timezone))
+                await api.send_message(chat_id, await events_message(database, settings, now))
             else:
-                await api.send_message(chat_id, "Команды: /plan — план на сегодня.")
+                await api.send_message(
+                    chat_id,
+                    "Команды: /plan — план на сегодня, /events — ближайшие лекции и курсы ФКН.",
+                )
             replies += 1
         # Offset сохраняется после обработки: при сбое обновление придёт снова,
         # а повторная запись того же сообщения даёт «unchanged», а не дубль.

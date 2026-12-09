@@ -2,12 +2,13 @@ import { fetchDashboard, fetchSummary } from "./api.js";
 import { sourceStatusLabel, sourceNeedsAttention } from "./source-status.js";
 import { savedDsbaSelection, savedDataSource, setupDsba } from "./dsba.js";
 import { createSummaryLoader } from "./summary.js";
+import { createRecommendationsController } from "./recommendations.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const STORE = "hse-agent:";
-const MAIN_VIEWS = ["today", "tasks", "materials", "summary", "grades", "fkn", "settings", "sources", "account"];
+const MAIN_VIEWS = ["today", "recommendations", "tasks", "materials", "summary", "grades", "fkn", "settings", "sources", "account"];
 const priorityLabels = { high: "высокий", medium: "средний", low: "низкий" };
 
 const state = {
@@ -979,6 +980,7 @@ function showView({ focus = true } = {}) {
     viewAnimation = current.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
   }
   if (name === "summary" && !summaryLoader.loaded) loadSummary();
+  if (name === "recommendations") recommendationsController.ensureLoaded();
 }
 
 /* ---------- Загрузка ---------- */
@@ -1199,6 +1201,10 @@ window.addEventListener("offline", () => {
 });
 window.addEventListener("online", loadDashboard);
 document.fonts?.ready.then(moveIndicator);
+const recommendationsController = createRecommendationsController({
+  getProgram: () => savedDsbaSelection()?.program || "",
+  onToast: (title, text, tone) => toast(title, text, tone),
+});
 const profileController = setupDsba(async (sourceId, resetPersonal, dataSource) => {
   if (resetPersonal) {
     state.dashboard = null;
@@ -1218,8 +1224,10 @@ const profileController = setupDsba(async (sourceId, resetPersonal, dataSource) 
   state.dataSource = dataSource;
   invalidateSummary();
   await loadDashboard();
+  recommendationsController.load();
 });
 setInterval(() => {
   if ((state.dsbaSourceId || state.dataSource === "fake") && !document.hidden) loadDashboard();
 }, 60000);
 loadDashboard();
+recommendationsController.ensureLoaded();

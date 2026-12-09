@@ -7,11 +7,17 @@ import json
 from telethon import errors
 
 from app.config import Settings
-from app.connectors.telegram import TelegramError, telegram_client, telegram_error
+from app.connectors.telegram import (
+    TelegramError,
+    list_dialog_folders,
+    resolve_folder_peers,
+    telegram_client,
+    telegram_error,
+)
 from app.runtime import run as run_async
 
 
-async def execute(command: str) -> int:
+async def execute(command: str, folder: str | None = None) -> int:
     settings = Settings()
     try:
         async with telegram_client(settings, login=command == "login") as client:
@@ -26,6 +32,29 @@ async def execute(command: str) -> int:
                             password=getpass.getpass("Пароль двухэтапного входа: ")
                         )
                 print("Telegram: сессия авторизована и сохранена на этом сервере.")
+            elif command == "folders":
+                folders = await list_dialog_folders(client)
+                for item in folders:
+                    public_channels = [
+                        chat["username"]
+                        for chat in item["chats"]
+                        if chat["type"] == "канал" and chat["username"]
+                    ]
+                    print(
+                        json.dumps(
+                            {
+                                "folder": item["title"],
+                                "chats_count": len(item["chats"]),
+                                "public_channels": public_channels,
+                                "chats": item["chats"],
+                            },
+                            ensure_ascii=False,
+                        )
+                    )
+            elif folder:
+                chats = await resolve_folder_peers(client, folder)
+                for chat in chats:
+                    print(json.dumps(chat, ensure_ascii=False))
             else:
                 async for dialog in client.iter_dialogs():
                     if dialog.is_group or dialog.is_channel:
@@ -51,10 +80,15 @@ async def execute(command: str) -> int:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("login", "dialogs"))
+    parser.add_argument("command", choices=("login", "dialogs", "folders"))
+    parser.add_argument(
+        "--folder",
+        default=None,
+        help="Показать чаты и каналы из указанной папки Telegram (например, ВШЭ).",
+    )
     args = parser.parse_args()
     try:
-        raise SystemExit(run_async(execute(args.command)))
+        raise SystemExit(run_async(execute(args.command, folder=args.folder)))
     except (KeyboardInterrupt, EOFError):
         print("Вход отменён.")
 

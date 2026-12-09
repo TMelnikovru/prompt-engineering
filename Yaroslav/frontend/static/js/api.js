@@ -92,3 +92,48 @@ export async function fetchSummary() {
     clearTimeout(timeout);
   }
 }
+
+async function recommendationsRequest(path, options = {}, method = "GET") {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25000);
+  try {
+    const query = new URLSearchParams();
+    if (options.interests?.length) query.set("interests", options.interests.join(","));
+    if (options.program) query.set("program", options.program);
+    if (options.category) query.set("category", options.category);
+    if (options.daysAhead) query.set("days_ahead", String(options.daysAhead));
+    if (options.channels?.length) query.set("channels", options.channels.join(","));
+    if (options.includePast) query.set("include_past", "true");
+    if (options.refresh && method === "GET") query.set("refresh", "true");
+    const suffix = query.toString() ? "?" + query.toString() : "";
+    const response = await fetch(path + suffix, {
+      method,
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+    });
+    const body = await response.json();
+    if (!response.ok) {
+      throw new ApiError(
+        body.error?.message || "Не удалось загрузить рекомендации из Telegram.",
+        response.status,
+        body.error?.retryable ?? response.status >= 500,
+      );
+    }
+    return body;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(
+      error.name === "AbortError"
+        ? "Telegram-каналы отвечают слишком долго. Попробуй ещё раз."
+        : "Не получилось получить рекомендации. Попробуй обновить.",
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export const fetchRecommendations = (options = {}) =>
+  recommendationsRequest("/api/v1/recommendations", options, "GET");
+
+export const refreshRecommendations = (options = {}) =>
+  recommendationsRequest("/api/v1/recommendations/refresh", options, "POST");

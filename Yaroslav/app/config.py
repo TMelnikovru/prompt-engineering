@@ -6,6 +6,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.db.url import postgresql_url
 
+DEFAULT_HSE_PUBLIC_CHANNELS: tuple[str, ...] = (
+    "@fcs_hse",
+    "@fcs_life",
+    "@sci_fcs",
+    "@cshsedpo",
+    "@dsba_hse",
+)
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -75,6 +83,8 @@ class Settings(BaseSettings):
     telegram_api_hash: SecretStr | None = Field(default=None, repr=False)
     telegram_session_path: Path = Path(".sessions/telegram.session")
     telegram_chats: list[str] = Field(default_factory=list, max_length=50)
+    # Имя папки Telegram (например, «ВШЭ»): при MTProto-синхронизации добавляет все её чаты/каналы.
+    telegram_folder: str | None = None
     telegram_history_days: int = Field(default=7, ge=1, le=365)
     telegram_batch_size: int = Field(default=200, ge=1, le=2000)
     telegram_edit_scan_limit: int = Field(default=100, ge=0, le=1000)
@@ -84,10 +94,15 @@ class Settings(BaseSettings):
     telegram_pdf_max_bytes: int = Field(default=8_000_000, ge=1000, le=20_000_000)
     telegram_pdf_max_pages: int = Field(default=30, ge=1, le=200)
     telegram_pdf_max_chars: int = Field(default=40000, ge=1000, le=200000)
-    # Открытые каналы через t.me/s/<канал>: JSON-массив, например ["@dsba_hse"].
-    telegram_public_channels: list[str] = Field(default_factory=list, max_length=50)
+    # Открытые каналы через t.me/s/<канал>: по умолчанию официальные каналы ФКН ВШЭ.
+    telegram_public_channels: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_HSE_PUBLIC_CHANNELS), max_length=50
+    )
     telegram_public_pages: int = Field(default=3, ge=1, le=20)
+    telegram_public_history_days: int = Field(default=30, ge=1, le=365)
     telegram_public_interval_seconds: int = Field(default=600, ge=60)
+    telegram_recommendations_cache_seconds: int = Field(default=600, ge=0, le=86400)
+    telegram_recommendations_live_fallback: bool = True
     # Бот @BotFather: группы, куда он добавлен, напоминания и /plan владельцу.
     telegram_bot_token: SecretStr | None = Field(default=None, repr=False)
     telegram_bot_owner: str | None = None
@@ -114,6 +129,18 @@ class Settings(BaseSettings):
         from app.connectors.telegram_refs import normalize_chat_ref
 
         return list(dict.fromkeys(normalize_chat_ref(item) for item in value))
+
+    @field_validator("telegram_public_channels", mode="before")
+    @classmethod
+    def valid_telegram_public_channels(cls, value):
+        if not isinstance(value, list):
+            raise ValueError("Укажите JSON-массив публичных Telegram-каналов")
+        from app.connectors.telegram_public import PublicChannelError, channel_name
+
+        try:
+            return list(dict.fromkeys("@" + channel_name(str(item)).lower() for item in value))
+        except PublicChannelError as exc:
+            raise ValueError(exc.code) from None
 
     @field_validator(
         "wiki_api_url",

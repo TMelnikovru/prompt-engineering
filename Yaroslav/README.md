@@ -9,8 +9,9 @@
 > - Коннектор почты ВШЭ (Яндекс 360, IMAP; для студентов ВШЭ OAuth запрещён): [docs/MAIL.md](docs/MAIL.md).
 > - SmartLMS (edu.hse.ru): дедлайны по личной ссылке экспорта календаря: [docs/SMARTLMS.md](docs/SMARTLMS.md).
 > - План дня по реальным заданиям (DSBA + SmartLMS): сроки, доступное время, отметки «Готово».
-> - Telegram из ветки `telegram` перенесён сюда: [docs/TELEGRAM.md](docs/TELEGRAM.md).
-> - Telegram-бот (группы, напоминания о сроках, `/plan`) и открытые каналы через t.me/s: [docs/TELEGRAM_BOT.md](docs/TELEGRAM_BOT.md).
+> - Telegram из ветки `telegram` перенесён сюда, добавлена поддержка папок Telegram (`HSE_TELEGRAM_FOLDER=ВШЭ`, `python -m app.telegram_cli folders`): [docs/TELEGRAM.md](docs/TELEGRAM.md).
+> - Telegram-бот (группы, напоминания о сроках, `/plan`, `/events`) и открытые каналы ВШЭ через t.me/s (по умолчанию «ФКН НИУ ВШЭ», «ФКН внеучебка», «ФКН со звёздочкой», ЦНО ФКН и ПАД ФКН): [docs/TELEGRAM_BOT.md](docs/TELEGRAM_BOT.md).
+> - **Рекомендации ближайших курсов и лекций из дайджестов Telegram**: раздел «Курсы и лекции» (`#recommendations`), виджет на «Сегодня», API `/api/v1/recommendations` и CLI `python -m app.recommendations list` (работает сразу с живыми каналами ФКН даже без PostgreSQL и ключей API).
 > - Работает на Windows: локальный PostgreSQL и `python -m app.serve` (см. docs/SMARTLMS.md),
 >   все тесты, включая интеграционные с PostgreSQL, проходят.
 

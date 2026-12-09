@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pydantic import Field
 from pypdf import PdfReader
 from telethon import TelegramClient, errors, utils
-from telethon.tl import types
+from telethon.tl import functions, types
 
 from app.config import Settings
 from app.connectors.base import SourceRecord
@@ -147,6 +147,105 @@ def pdf_text(data: bytes, settings: Settings) -> tuple[str, str | None]:
         return "", "telegram_pdf_invalid"
 
 
+def _filter_title(dialog_filter) -> str:
+    raw = getattr(dialog_filter, "title", "")
+    text = getattr(raw, "text", raw)
+    return str(text or "").strip()
+
+
+def _peer_key(peer) -> int | None:
+    try:
+        return utils.get_peer_id(peer)
+    except Exception:
+        return None
+
+
+def _entity_entry(entity) -> dict:
+    peer_id = utils.get_peer_id(entity)
+    username = getattr(entity, "username", None)
+    is_channel = isinstance(entity, types.Channel) and not getattr(entity, "megagroup", False)
+    is_group = isinstance(entity, types.Chat) or (
+        isinstance(entity, types.Channel) and getattr(entity, "megagroup", False)
+    )
+    kind = "канал" if is_channel else "группа" if is_group else "чат"
+    name = (
+        getattr(entity, "title", None)
+        or " ".join(
+            part
+            for part in (getattr(entity, "first_name", None), getattr(entity, "last_name", None))
+            if part
+        )
+        or str(peer_id)
+    )
+    return {
+        "id": peer_id,
+        "name": name,
+        "type": kind,
+        "username": "@" + username if username else None,
+        "ref": "@" + username.lower() if username else str(peer_id),
+    }
+
+
+async def list_dialog_folders(client) -> list[dict]:
+    """Читает пользовательские папки Telegram (например, «ВШЭ») и их чаты/каналы."""
+    response = await client(functions.messages.GetDialogFiltersRequest())
+    raw_filters = getattr(response, "filters", response) or []
+    folders = []
+    for item in raw_filters:
+        if not isinstance(item, (types.DialogFilter, types.DialogFilterChatlist)):
+            continue
+        title = _filter_title(item)
+        excluded = {
+            key for key in (_peer_key(p) for p in getattr(item, "exclude_peers", []) or []) if key
+        }
+        seen: set[int] = set()
+        chats: list[dict] = []
+        peers = list(getattr(item, "pinned_peers", []) or []) + list(
+            getattr(item, "include_peers", []) or []
+        )
+        for peer in peers:
+            key = _peer_key(peer)
+            if key is None or key in excluded or key in seen:
+                continue
+            seen.add(key)
+            try:
+                entity = await client.get_entity(peer)
+            except Exception:
+                continue
+            chats.append(_entity_entry(entity))
+        folders.append({"id": getattr(item, "id", None), "title": title, "chats": chats})
+    return folders
+
+
+async def resolve_folder_peers(client, folder_name: str) -> list[dict]:
+    """Возвращает чаты и каналы из папки Telegram с указанным названием (без учёта регистра)."""
+    target = folder_name.strip().casefold()
+    if not target:
+        return []
+    for folder in await list_dialog_folders(client):
+        if folder["title"].strip().casefold() == target:
+            return folder["chats"]
+    raise TelegramError("telegram_folder_not_found")
+
+
+def _extract_mtproto_links(message) -> list[dict[str, str]]:
+    text = message.message or ""
+    entities = getattr(message, "entities", None) or []
+    links: list[dict[str, str]] = []
+    for entity in entities:
+        url = None
+        anchor = ""
+        if isinstance(entity, types.MessageEntityTextUrl):
+            url = entity.url
+            anchor = text[entity.offset : entity.offset + entity.length].strip()
+        elif isinstance(entity, types.MessageEntityUrl):
+            url = text[entity.offset : entity.offset + entity.length].strip()
+            anchor = url
+        if url and url.startswith(("http://", "https://")) and len(links) < 50:
+            links.append({"url": url, "text": anchor})
+    return links
+
+
 async def convert_message(client, entity, message, settings: Settings) -> TelegramMessage | None:
     if not isinstance(message, types.Message):
         return None
@@ -177,23 +276,29 @@ async def convert_message(client, entity, message, settings: Settings) -> Telegr
     if not body.strip():
         return None
     chat_id = utils.get_peer_id(entity)
+    chat_title = getattr(entity, "title", None) or "Telegram"
+    username = getattr(entity, "username", None)
     published = message.date.astimezone(UTC)
     edited = message.edit_date.astimezone(UTC).isoformat() if message.edit_date else None
+    links = _extract_mtproto_links(message)
     return TelegramMessage(
         external_id=f"{chat_id}:{message.id}",
-        title=f"{getattr(entity, 'title', None) or 'Telegram'} · #{message.id}",
+        title=f"{chat_title} · #{message.id}",
         text=body,
         url=message_url(entity, message.id),
         published_at=published,
         fetched_at=datetime.now(UTC),
         attributes={
             "chat_id": str(chat_id),
+            "chat_title": chat_title,
+            "chat_username": "@" + username.lower() if username else None,
             "message_id": message.id,
             "published_at": published.isoformat(),
             "edited_at": edited,
             "reply_to_message_id": message.reply_to_msg_id,
             "grouped_id": message.grouped_id,
             "attachment": attachment,
+            "links": links,
         },
     )
 

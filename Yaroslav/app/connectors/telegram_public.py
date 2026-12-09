@@ -5,6 +5,7 @@
 """
 
 import hashlib
+import html as html_lib
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -33,6 +34,49 @@ def channel_name(ref: str) -> str:
     return value
 
 
+def _extract_body_and_line_links(
+    body,
+) -> tuple[str, list[dict[str, str]], dict[str, list[dict[str, str]]]]:
+    """Извлекает текст поста, список ссылок и привязку ссылок к номерам строк."""
+    if body is None:
+        return "", [], {}
+    for br in body.select("br"):
+        br.replace_with("\n")
+    links: list[dict[str, str]] = []
+    line_links: dict[str, list[dict[str, str]]] = {}
+    parts: list[str] = []
+    line_idx = 0
+
+    def walk(node) -> None:
+        nonlocal line_idx
+        if isinstance(node, str):
+            parts.append(node)
+            line_idx += node.count("\n")
+            return
+        name = getattr(node, "name", None)
+        if name == "a" and node.has_attr("href"):
+            href = html_lib.unescape(node["href"])
+            anchor_text = node.get_text(" ", strip=True)
+            if href.startswith(("http://", "https://")) and len(links) < 100:
+                entry = {"url": href, "text": anchor_text}
+                links.append(entry)
+                line_links.setdefault(str(line_idx), []).append(entry)
+        for child in getattr(node, "children", ()):
+            walk(child)
+
+    walk(body)
+    raw = "".join(parts)
+    # Учитываем ведущие пустые строки, чтобы индексы в line_links совпадали со строками text.
+    leading_newlines = len(raw) - len(raw.lstrip("\n"))
+    if leading_newlines:
+        shifted: dict[str, list[dict[str, str]]] = {}
+        for key, items in line_links.items():
+            shifted[str(max(0, int(key) - leading_newlines))] = items
+        line_links = shifted
+    text = raw.strip()
+    return text, links[:50], line_links
+
+
 def parse_channel_page(
     html: str, name: str, fetched_at: datetime
 ) -> tuple[str, list[DocumentRecord], int | None]:
@@ -48,9 +92,7 @@ def parse_channel_page(
             continue
         published = datetime.fromisoformat(moment["datetime"]).astimezone(UTC)
         body = node.select_one(".tgme_widget_message_text")
-        for br in body.select("br") if body else []:
-            br.replace_with("\n")
-        text = body.get_text("", strip=False).strip() if body else ""
+        text, links, line_links = _extract_body_and_line_links(body)
         documents = [
             item.get_text(" ", strip=True)
             for item in node.select(".tgme_widget_message_document_title")
@@ -59,11 +101,6 @@ def parse_channel_page(
             text += ("\n\n" if text else "") + "Файлы: " + ", ".join(documents)
         if not text:
             continue
-        links = [
-            {"url": a["href"], "text": a.get_text(" ", strip=True)}
-            for a in (body.select("a[href]") if body else [])
-            if a["href"].startswith(("http://", "https://"))
-        ][:50]
         meta = node.select_one(".tgme_widget_message_meta")
         edited = bool(meta and "edited" in meta.get_text(" ", strip=True).lower())
         url = f"https://t.me/{name}/{message_id}"
@@ -76,6 +113,7 @@ def parse_channel_page(
             "edited": edited,
             "reply_to_message_id": None,
             "attachment": {"names": documents} if documents else None,
+            "line_links": line_links,
         }
         records.append(
             DocumentRecord(
@@ -101,12 +139,22 @@ def parse_channel_page(
 
 
 async def fetch_channel(
-    client: httpx.AsyncClient, ref: str, settings: Settings, now: datetime | None = None
+    client: httpx.AsyncClient,
+    ref: str,
+    settings: Settings,
+    now: datetime | None = None,
+    *,
+    history_days: int | None = None,
 ) -> list[DocumentRecord]:
-    """Последние посты за telegram_history_days, не больше telegram_public_pages страниц."""
+    """Последние посты за history_days, не больше telegram_public_pages страниц."""
     name = channel_name(ref)
     now = now or datetime.now(UTC)
-    since = now - timedelta(days=settings.telegram_history_days)
+    days = (
+        history_days
+        if history_days is not None
+        else max(settings.telegram_history_days, settings.telegram_public_history_days)
+    )
+    since = now - timedelta(days=days)
     records: dict[str, DocumentRecord] = {}
     before: int | None = None
     for _ in range(settings.telegram_public_pages):

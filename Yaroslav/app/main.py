@@ -10,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 from app import __version__
 from app.api.dsba import router as dsba_router
 from app.api.ingestion import router as ingestion_router
+from app.api.recommendations import router as recommendations_router
 from app.api.routes import router
 from app.config import Settings
 from app.db.session import Database
@@ -50,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(router)
     application.include_router(dsba_router)
     application.include_router(ingestion_router)
+    application.include_router(recommendations_router)
     static_root = ROOT / "frontend" / "static"
     digest = sha256()
     for asset in sorted(path for path in static_root.rglob("*") if path.is_file()):
