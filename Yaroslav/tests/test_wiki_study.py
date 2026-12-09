@@ -344,3 +344,32 @@ def test_local_persistence_survives_restart_without_database(monkeypatch, tmp_pa
         assert dash["meta"]["mode"] == "live"
         assert any(t["title"] == "Contest 6" for t in dash["tasks"])
         assert any(t["title"] == "HW2c" for t in dash["tasks"])
+
+
+def test_course_materials_filter_personal_contacts_and_clean_generic_labels():
+    html = """
+    <h2>Course Materials</h2>
+    <p>TA: <a href="https://t.me/fedor_ta">Fedor Simonenko</a></p>
+    <p>Course <a href="https://t.me/dm_channel">Telegram channel</a></p>
+    <h2>Lectures</h2>
+    <p>Slides are <a href="https://drive.google.com/drive/folders/slides123">here</a>.</p>
+    <p>Grades are <a href="https://docs.google.com/spreadsheets/d/grades123/edit">here</a>.</p>
+    """
+    recs = parse_course_page_html(
+        html,
+        course_name="Discrete Mathematics 1",
+        subject_id="dm1",
+        page_url="https://wiki.cs.hse.ru/DM1",
+        base_url="https://wiki.cs.hse.ru/",
+        source_id="wiki:" + "3" * 32,
+        group="262",
+        academic_year="2026/2027",
+        zone=MSK,
+        fetched_at=NOW,
+    )
+    titles = [r.title.split(" · ", 1)[-1] for r in recs if r.attributes["kind"] == "material"]
+    assert "Fedor Simonenko" not in titles
+    assert "here" not in titles
+    assert "Telegram channel" in titles
+    assert "Таблица оценок" in titles
+    assert "Материалы курса (Google Drive)" in titles

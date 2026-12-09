@@ -76,7 +76,7 @@ function formatWhen(item, tz) {
   return "Дата уточняется";
 }
 
-export function createRecommendationsController({ getProgram, onToast }) {
+export function createRecommendationsController({ getProgram, onToast, onUpdated }) {
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
@@ -416,6 +416,7 @@ export function createRecommendationsController({ getProgram, onToast }) {
         refreshBtn.classList.remove("is-loading");
       }
       renderAll();
+      if (onUpdated) onUpdated(state.data);
     }
   }
 
@@ -469,6 +470,7 @@ export function createRecommendationsController({ getProgram, onToast }) {
   return {
     load: () => loadData({ refresh: false }),
     refresh: () => loadData({ refresh: true }),
+    getData: () => state.data,
     ensureLoaded: () => {
       if (!state.data && !state.loading) loadData({ refresh: false });
     },

@@ -3,12 +3,13 @@ import { sourceStatusLabel, sourceNeedsAttention } from "./source-status.js";
 import { savedDsbaSelection, savedDataSource, setupDsba } from "./dsba.js";
 import { createSummaryLoader } from "./summary.js";
 import { createRecommendationsController } from "./recommendations.js";
+import { createTimetableController } from "./timetable.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const STORE = "hse-agent:";
-const MAIN_VIEWS = ["today", "recommendations", "tasks", "materials", "summary", "grades", "fkn", "settings", "sources", "account"];
+const MAIN_VIEWS = ["today", "timetable", "recommendations", "tasks", "materials", "summary", "grades", "fkn", "settings", "sources", "account"];
 const priorityLabels = { high: "высокий", medium: "средний", low: "низкий" };
 
 const state = {
@@ -303,9 +304,24 @@ function weekdayIn(day) {
 
 function materialList(task) {
   const list = node("ul", "material-list");
-  for (const title of task.materials) {
+  const knownByUrl = new Map(
+    (state.dashboard?.materials || [])
+      .map((m) => [cleanMaterialUrl(m.url), m.title])
+      .filter(([u]) => Boolean(u))
+  );
+  for (const raw of task.materials) {
     const item = node("li", "material");
-    item.append(icon("doc"), document.createTextNode(title));
+    const normUrl = cleanMaterialUrl(raw);
+    if (normUrl) {
+      const label = knownByUrl.get(normUrl) || readableTitleForUrl(raw, task);
+      const link = node("a", "", label);
+      link.href = raw;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      item.append(icon("doc"), link);
+    } else {
+      item.append(icon("doc"), document.createTextNode(raw));
+    }
     list.append(item);
   }
   return list;
@@ -667,19 +683,59 @@ function renderTasks() {
 }
 
 /* ---------- Материалы: библиотека выбранной группы и ссылки из заданий ---------- */
+function cleanMaterialUrl(value) {
+  if (!value || !/^https?:\/\//i.test(value)) return "";
+  return value.trim().replace(/\/+$/, "");
+}
+
+function readableTitleForUrl(url, task) {
+  const baseTitle = (task?.title || "")
+    .replace(/^(?:Лекция \/ семинар|Курс \/ программа|Хакатон \/ воркшоп|Регистрация):\s*/i, "")
+    .trim();
+  if (baseTitle) return baseTitle;
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
 function collectMaterials() {
   const { tasks, plan } = state.dashboard;
   const planned = new Set(plan.blocks.map((block) => block.task_id));
   const byKey = new Map();
+  const byUrl = new Map();
   for (const material of state.dashboard.materials || []) {
-    byKey.set(material.course + "::" + material.title, { ...material, tasks: [], today: false });
+    const entry = { ...material, tasks: [], today: false };
+    byKey.set(material.course + "::" + material.title, entry);
+    const normUrl = cleanMaterialUrl(material.url);
+    if (normUrl) byUrl.set(normUrl, entry);
   }
   for (const task of tasks) {
-    for (const title of task.materials) {
-      const key = task.course + "::" + title;
-      if (!byKey.has(key)) byKey.set(key, { title, course: task.course, tasks: [], today: false });
-      const entry = byKey.get(key);
-      entry.tasks.push(task);
+    const fromTelegram = task.evidence?.some((e) => e.source_id === "telegram_channels");
+    const groupCourse = fromTelegram ? "Лекции и события из Telegram" : task.course;
+    for (const raw of task.materials) {
+      const normUrl = cleanMaterialUrl(raw);
+      let entry = normUrl ? byUrl.get(normUrl) : null;
+      if (!entry) {
+        const displayTitle = normUrl ? readableTitleForUrl(raw, task) : raw;
+        const key = groupCourse + "::" + displayTitle;
+        if (!byKey.has(key)) {
+          const created = {
+            title: displayTitle,
+            url: normUrl ? raw : undefined,
+            course: groupCourse,
+            source_id: fromTelegram ? "telegram_channels" : undefined,
+            tasks: [],
+            today: false,
+          };
+          byKey.set(key, created);
+          if (normUrl) byUrl.set(normUrl, created);
+        }
+        entry = byKey.get(key);
+      }
+      if (!entry.tasks.some((t) => t.id === task.id)) entry.tasks.push(task);
       if (!isDone(task) && (planned.has(task.id) || isToday(task))) entry.today = true;
     }
   }
@@ -981,6 +1037,10 @@ function showView({ focus = true } = {}) {
   }
   if (name === "summary" && !summaryLoader.loaded) loadSummary();
   if (name === "recommendations") recommendationsController.ensureLoaded();
+  if (name === "timetable") {
+    recommendationsController.ensureLoaded();
+    timetableController.render();
+  }
 }
 
 /* ---------- Загрузка ---------- */
@@ -1006,6 +1066,7 @@ function renderAll() {
   renderMaterials();
   renderSources();
   renderSettings();
+  timetableController.render();
 }
 
 function setSync(stateName, text) {
@@ -1207,6 +1268,11 @@ document.fonts?.ready.then(moveIndicator);
 const recommendationsController = createRecommendationsController({
   getProgram: () => savedDsbaSelection()?.selection?.program || "",
   onToast: (title, text, tone) => toast(title, text, tone),
+  onUpdated: () => timetableController.render(),
+});
+const timetableController = createTimetableController({
+  getDashboard: () => state.dashboard,
+  getRecommendations: () => recommendationsController.getData(),
 });
 const profileController = setupDsba(async (sourceId, resetPersonal, dataSource) => {
   if (resetPersonal) {

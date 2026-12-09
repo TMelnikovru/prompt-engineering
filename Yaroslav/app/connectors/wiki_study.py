@@ -830,8 +830,12 @@ def parse_course_page_html(
                 break
             url = lnk["url"]
             host = (urlsplit(url).hostname or "").lower()
-            if host in {"t.me", "tlgg.ru", "vk.com"} and not in_material_section:
-                continue
+            # Личные контакты преподавателей и ассистентов в Telegram/VK не добавляем в материалы.
+            if host in {"t.me", "tlgg.ru", "vk.com"}:
+                if not any(
+                    kw in (lnk["title"] or "").lower() for kw in ("channel", "chat", "канал", "чат")
+                ):
+                    continue
             if "wiki.cs.hse.ru" in host and not in_material_section:
                 continue
             is_material_host = any(h in host for h in MATERIAL_HOST_HINTS) or url.lower().endswith(
@@ -847,7 +851,10 @@ def parse_course_page_html(
             if not title or title.lower() in {
                 "this link",
                 "link",
+                "here",
+                "click here",
                 "ссылка",
+                "по ссылке",
                 "тут",
                 "здесь",
                 "the table",
@@ -856,6 +863,8 @@ def parse_course_page_html(
                     title = "Таблица оценок"
                 elif "drive.google.com" in url:
                     title = "Материалы курса (Google Drive)"
+                elif "dropbox.com" in url:
+                    title = "Материалы курса (Dropbox)"
                 elif current_heading:
                     title = current_heading
                 else:
