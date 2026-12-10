@@ -1400,11 +1400,10 @@ function renderClassroomUi() {
   }
 
   $("#classroom-redirect-uri").textContent = classroomStatus.redirect_uri;
-  const dismissed = Boolean(load("classroom-cta-dismissed", false));
-  cta.hidden = classroomStatus.connected || dismissed;
+  cta.hidden = classroomStatus.connected;
   connectBtn.textContent = classroomStatus.configured
     ? "Войти через Google Classroom"
-    : "Как подключить Google Classroom";
+    : "Подключить Google Classroom";
   if (classroomStatus.configured) setup.hidden = true;
 
   sourcesBar.hidden = false;
@@ -1448,7 +1447,6 @@ function handleClassroomConnectClick() {
   const guide = $("#classroom-setup-guide");
   guide.hidden = !guide.hidden;
   if (state.view !== "today") {
-    save("classroom-cta-dismissed", false);
     location.hash = "#today";
     renderClassroomUi();
     guide.hidden = false;
@@ -1457,11 +1455,6 @@ function handleClassroomConnectClick() {
 
 $("#classroom-connect-btn").addEventListener("click", handleClassroomConnectClick);
 $("#classroom-sources-connect").addEventListener("click", handleClassroomConnectClick);
-$("#classroom-dismiss-btn").addEventListener("click", () => {
-  save("classroom-cta-dismissed", true);
-  renderClassroomUi();
-  toast("Рекомендация скрыта", "Подключить Google Classroom можно позже в разделе «Источники».");
-});
 $("#classroom-sources-sync").addEventListener("click", async () => {
   const btn = $("#classroom-sources-sync");
   btn.disabled = true;
@@ -1481,7 +1474,6 @@ $("#classroom-sources-disconnect").addEventListener("click", async () => {
   btn.disabled = true;
   try {
     classroomStatus = await disconnectGoogleClassroom();
-    save("classroom-cta-dismissed", false);
     renderClassroomUi();
     toast("Google Classroom отключён");
     await loadDashboard();
