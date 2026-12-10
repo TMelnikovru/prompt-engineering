@@ -17,8 +17,18 @@ from app.connectors.base import DocumentRecord
 from app.connectors.smartlms import SmartLmsError
 
 MAX_ICS_BYTES = 5_000_000
-# События открытия («Reading opens», «Тест открывается») — не сроки сдачи.
+# Служебные события окон Moodle («Reading opens/closes», «Тест открывается/закрывается»)
+# не являются реальными домашними заданиями.
 OPENING = re.compile(r"(\bopens|открывается|открытие|начинается)\W*$", re.I)
+CLOSING_WINDOW = re.compile(r"(\bcloses|закрывается|закрытие)\W*$", re.I)
+
+
+def is_smartlms_noise(title: str, course: str = "") -> bool:
+    """Отсеивает служебные календарные события Moodle (opens/closes)."""
+    cleaned = (title or "").strip()
+    if not cleaned:
+        return True
+    return bool(OPENING.search(cleaned) or CLOSING_WINDOW.search(cleaned))
 
 
 def _unfold(text: str) -> list[str]:
@@ -80,9 +90,9 @@ def event_record(event: dict, settings: Settings, fetched_at: datetime) -> Docum
     if not uid or due is None:
         return None
     title = _unescape(event.get("SUMMARY", ({}, "Событие"))[1]).strip() or "Событие"
-    if OPENING.search(title):
-        return None
     course = _unescape(event.get("CATEGORIES", ({}, ""))[1]).strip() or "SmartLMS"
+    if is_smartlms_noise(title, course):
+        return None
     description = _unescape(event.get("DESCRIPTION", ({}, ""))[1]).strip()
     url = event.get("URL", ({}, ""))[1].strip() or settings.smartlms_base_url
     if isinstance(due, datetime):

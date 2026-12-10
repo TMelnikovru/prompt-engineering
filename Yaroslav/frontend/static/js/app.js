@@ -17,7 +17,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const STORE = "hse-agent:";
-const MAIN_VIEWS = ["today", "timetable", "recommendations", "tasks", "materials", "summary", "grades", "fkn", "settings", "sources", "account"];
+const MAIN_VIEWS = ["today", "timetable", "recommendations", "tasks", "telegram", "materials", "summary", "grades", "fkn", "settings", "sources", "account"];
 const priorityLabels = { high: "высокий", medium: "средний", low: "низкий" };
 
 const state = {
@@ -33,6 +33,7 @@ const state = {
   changes: load("changes", {}),
   fresh: new Set(),
   done: new Set(load("done", [])),
+  hidden: new Set(load("hidden", [])),
   overrides: load("overrides", {}),
   settings: load("settings", null),
 };
@@ -657,7 +658,7 @@ function taskCard(task) {
           task.watcher_action === "update_deadline"
             ? "Перенос срока отменён"
             : "Задание из Telegram скрыто",
-          "План дня пересчитывается. Вернуть можно в разделе «Источники».",
+          "План дня пересчитывается. Вернуть можно во вкладке «Telegram».",
         );
         await loadDashboard();
         loadWatcherPanel();
@@ -667,6 +668,11 @@ function taskCard(task) {
       }
     });
     actions.append(revert);
+  } else if (state.dataSource !== "fake") {
+    const hideBtn = node("button", "button button-ghost", "Скрыть");
+    hideBtn.type = "button";
+    hideBtn.addEventListener("click", () => hideTask(task));
+    actions.append(hideBtn);
   }
   if (task.status !== "done" || state.done.has(task.id)) {
     const done = node("button", "button button-primary", state.done.has(task.id) ? "Вернуть в работу" : "Готово");
@@ -678,6 +684,13 @@ function taskCard(task) {
   details.append(summary, body);
   item.append(details);
   return item;
+}
+
+function hideTask(task) {
+  state.hidden.add(task.id);
+  save("hidden", [...state.hidden]);
+  toast("Задание скрыто", "«" + task.title + "» убрано из списка и плана. Вернуть можно в «Заданиях».");
+  loadDashboard();
 }
 
 function toggleDone(task) {
@@ -725,6 +738,11 @@ function renderTasks() {
   $("#tasks-empty-text").textContent = tasks.length
     ? "Для этого фильтра заданий нет."
     : "Агент покажет их после первых сообщений из источников.";
+  const restoreBtn = $("#tasks-restore-hidden");
+  restoreBtn.hidden = state.hidden.size === 0 || state.dataSource === "fake";
+  if (!restoreBtn.hidden) {
+    restoreBtn.textContent = "Показать скрытые (" + state.hidden.size + ")";
+  }
 }
 
 /* ---------- Материалы: библиотека выбранной группы и ссылки из заданий ---------- */
@@ -1077,8 +1095,10 @@ function renderWatcherPanel(data) {
     ...(data.applied_items || []),
     ...(data.dismissed_items || []),
   ];
+  const activeCount = data.applied_items?.length || 0;
+  $("#nav-tg-count").textContent = activeCount ? String(activeCount) : "";
   $("#watcher-items-heading").textContent =
-    "Находки из Telegram (" + (data.applied_items?.length || 0) + " активно)";
+    "Находки из Telegram (" + activeCount + " активно)";
   empty.hidden = allItems.length > 0;
 
   list.replaceChildren(...allItems.map((item) => {
@@ -1209,6 +1229,154 @@ $("#watcher-test-form").addEventListener("submit", async (event) => {
   }
 });
 
+/* ---------- Встроенная ИИ-сводка переписки (операторский доступ) ---------- */
+let tgOperatorToken = "";
+
+async function tgDigestApi(path, method = "GET") {
+  const response = await fetch("/api/v1" + path, {
+    method,
+    headers: { "X-Ingestion-Token": tgOperatorToken },
+    cache: "no-store",
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const code = data.error?.code || "HTTP " + response.status;
+    throw new Error(data.errors?.[0]?.code || code);
+  }
+  return data;
+}
+
+function renderInlineTelegramDigest(data) {
+  const container = $("#tg-digest-content");
+  container.replaceChildren();
+  container.hidden = !data.summary;
+  if (!data.summary) {
+    $("#tg-digest-feedback").textContent = "Сводки пока нет. Нажми «Прочитать чаты и обновить сводку».";
+    return;
+  }
+  const digest = data.summary;
+  const sources = new Map((digest.sources || []).map((source) => [source.message_id, source]));
+  container.append(node("h3", "section-label", "Общая картина"), node("p", "", digest.summary));
+  const scope = digest.scope || {};
+  container.append(
+    node(
+      "p",
+      "settings-hint",
+      `Сообщений: ${scope.message_count || 0}. Период: ${scope.history_days || "—"} дн.`
+        + (scope.coverage === "partial" ? " Показана часть переписки." : "")
+        + (data.stale ? " Сводка устарела." : ""),
+    ),
+  );
+  for (const [key, title] of [
+    ["topics", "Что обсуждают"],
+    ["agreements", "О чём договорились"],
+    ["assignments", "Задания и сроки"],
+    ["open_questions", "Что осталось выяснить"],
+    ["conflicts", "Противоречия и изменения"],
+  ]) {
+    if (!digest[key]?.length) continue;
+    container.append(node("h3", "section-label", title));
+    const ul = node("ul");
+    for (const point of digest[key]) {
+      const li = node("li");
+      li.append(node("p", "", point.text || point.title));
+      if (key === "assignments") {
+        li.append(node("p", "settings-hint", point.due_text ? "Срок: " + point.due_text : "Срок не указан."));
+        if (point.evidence_quote) li.append(node("blockquote", "", point.evidence_quote));
+      }
+      const cites = node("div", "tg-citations");
+      for (const id of point.message_ids || [point.message_id]) {
+        const src = sources.get(id);
+        if (!src?.url) continue;
+        try {
+          const parsed = new URL(src.url);
+          if (!["https:", "tg:"].includes(parsed.protocol)) continue;
+          const a = node("a", "", src.title || "Сообщение");
+          a.href = parsed.href;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          cites.append(a);
+        } catch { /* ignore invalid url */ }
+      }
+      if (cites.childNodes.length) li.append(cites);
+      ul.append(li);
+    }
+    container.append(ul);
+  }
+}
+
+async function loadInlineTelegramDigest() {
+  const [sources, digest] = await Promise.all([
+    tgDigestApi("/sources"),
+    tgDigestApi("/knowledge/telegram"),
+  ]);
+  const source = sources.find((item) => item.id === "telegram");
+  const box = $("#tg-digest-connection");
+  box.replaceChildren(
+    node("p", "settings-hint", "Статус: " + (source ? sourceStatusLabel(source.status) : "не подключён")),
+  );
+  if (source?.last_synced_at) {
+    box.append(node("p", "settings-hint", "Последняя синхронизация: " + moment(source.last_synced_at)));
+  }
+  if (source?.last_error) box.append(node("p", "source-error", source.last_error));
+  box.hidden = false;
+  renderInlineTelegramDigest(digest);
+}
+
+$("#tg-access-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  tgOperatorToken = $("#tg-access-token").value;
+  $("#tg-access-token").value = "";
+  $("#tg-digest-feedback").textContent = "Загружаю сохранённую сводку…";
+  try {
+    await loadInlineTelegramDigest();
+    $("#tg-digest-controls").hidden = false;
+    $("#tg-access-form").hidden = true;
+    if (!$("#tg-digest-content").hidden) $("#tg-digest-feedback").textContent = "Сохранённая сводка загружена.";
+  } catch (err) {
+    $("#tg-digest-feedback").textContent = "Не удалось открыть сводку: " + err.message;
+  }
+});
+
+$("#tg-digest-reload").addEventListener("click", async () => {
+  $("#tg-digest-feedback").textContent = "Обновляю…";
+  try {
+    await loadInlineTelegramDigest();
+    $("#tg-digest-feedback").textContent = "";
+  } catch (err) {
+    $("#tg-digest-feedback").textContent = "Ошибка: " + err.message;
+  }
+});
+
+$("#tg-digest-refresh").addEventListener("click", async () => {
+  const btn = $("#tg-digest-refresh");
+  btn.disabled = true;
+  $("#tg-digest-feedback").textContent = "Читаю чаты и обновляю ИИ-сводку…";
+  try {
+    const sync = await tgDigestApi("/integrations/telegram/sync", "POST");
+    await tgDigestApi("/knowledge/telegram/refresh", "POST");
+    $("#tg-digest-feedback").textContent = sync.has_more
+      ? "Часть истории ещё загружается."
+      : "Сводка обновлена.";
+    await loadInlineTelegramDigest();
+  } catch (err) {
+    $("#tg-digest-feedback").textContent = "Ошибка: " + err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("#tg-digest-logout").addEventListener("click", () => {
+  tgOperatorToken = "";
+  $("#tg-digest-controls").hidden = true;
+  $("#tg-access-form").hidden = false;
+  $("#tg-digest-content").replaceChildren();
+  $("#tg-digest-connection").replaceChildren();
+  $("#tg-digest-content").hidden = true;
+  $("#tg-digest-connection").hidden = true;
+  $("#tg-digest-feedback").textContent = "Доступ закрыт.";
+});
+
 /* ---------- Настройки ---------- */
 function renderSettings() {
   const form = $("#settings-form");
@@ -1285,7 +1453,7 @@ function showView({ focus = true } = {}) {
     viewAnimation = current.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
   }
   if (name === "summary" && !summaryLoader.loaded) loadSummary();
-  if (name === "sources") loadWatcherPanel();
+  if (name === "telegram" || name === "sources") loadWatcherPanel();
   if (name === "recommendations") recommendationsController.ensureLoaded();
   if (name === "timetable") {
     recommendationsController.ensureLoaded();
@@ -1349,6 +1517,7 @@ async function loadDashboard() {
       dataSource,
       availableMinutes: state.settings?.minutes ?? 120,
       completed: [...state.done],
+      hidden: [...state.hidden],
       program: savedDsbaSelection()?.selection?.program || "",
     });
     if (sourceId !== state.dsbaSourceId || dataSource !== state.dataSource) {
@@ -1505,6 +1674,12 @@ $("#course-filter").addEventListener("change", (event) => {
   state.course = event.target.value;
   renderTasks();
 });
+$("#tasks-restore-hidden").addEventListener("click", () => {
+  state.hidden.clear();
+  save("hidden", []);
+  toast("Скрытые задания возвращены");
+  loadDashboard();
+});
 $("#refresh-button").addEventListener("click", loadDashboard);
 $("#retry-button").addEventListener("click", loadDashboard);
 window.addEventListener("hashchange", () => showView());
@@ -1549,4 +1724,5 @@ setInterval(() => {
   if ((state.dsbaSourceId || state.dataSource === "fake") && !document.hidden) loadDashboard();
 }, 60000);
 loadDashboard();
+loadWatcherPanel();
 recommendationsController.ensureLoaded();

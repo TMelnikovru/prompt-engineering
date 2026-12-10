@@ -17,6 +17,7 @@ from app.api.schemas import (
     Source,
     Task,
 )
+from app.connectors.smartlms_calendar import is_smartlms_noise
 from app.services.dashboard import get_dashboard
 from app.services.dsba import dsba_materials, dsba_tasks, task_sort_key
 from app.services.fake_data import get_fake_dashboard
@@ -70,6 +71,7 @@ async def dashboard(
     data_source: Literal["live", "fake"] = "live",
     available_minutes: int = Query(default=120, ge=0, le=720),
     completed: str = Query(default="", max_length=4000),
+    hidden: str = Query(default="", max_length=4000),
     include_telegram: bool = Query(default=False),
     program: str | None = Query(default=None, max_length=64),
 ) -> Dashboard | JSONResponse:
@@ -130,7 +132,11 @@ async def dashboard(
                 if dsba_source_id:
                     result.tasks = await dsba_tasks(database, dsba_source_id)
                     result.materials = await dsba_materials(database, dsba_source_id)
-                lms_tasks = await dsba_tasks(database, "smartlms", kind="smartlms")
+                lms_tasks = [
+                    t
+                    for t in await dsba_tasks(database, "smartlms", kind="smartlms")
+                    if not is_smartlms_noise(t.title, t.course)
+                ]
                 result.tasks = sorted([*result.tasks, *lms_tasks], key=task_sort_key)
                 total = sum(s["document_count"] for s in visible)
                 connected_any = any(s["status"] == "connected" for s in visible)
@@ -163,6 +169,9 @@ async def dashboard(
         zone = ZoneInfo(settings.timezone)
         now = datetime.now(zone)
         result.tasks = _drop_expired_tasks(result.tasks, now.date(), zone, max_overdue_days=1)
+        hidden_ids = {item for item in hidden.split(",") if item}
+        if hidden_ids:
+            result.tasks = [t for t in result.tasks if t.id not in hidden_ids]
         wiki_deadlines_count = len(result.tasks)
 
         # Проверяем статус Telegram-каналов для панели «Источники», не смешивая

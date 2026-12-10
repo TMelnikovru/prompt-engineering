@@ -331,6 +331,16 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .watcher-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .watcher-item-quote { margin: 2px 0 0; font-size: 13px; color: var(--muted); word-break: break-word; }
 .watcher-item-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tg-digest-details { padding: 0; }
+.tg-digest-summary { cursor: pointer; padding: 20px 24px; list-style: none; }
+.tg-digest-summary::-webkit-details-marker { display: none; }
+.tg-digest-body { display: grid; gap: 14px; padding: 0 24px 22px; border-top: 1px solid var(--line-soft); padding-top: 16px; }
+.tg-access-form { display: grid; gap: 12px; max-width: 520px; }
+.tg-digest-output { display: grid; gap: 10px; font-size: 15px; line-height: 1.5; }
+.tg-digest-output ul { display: grid; gap: 10px; padding-left: 18px; }
+.tg-digest-output blockquote { margin: 6px 0; padding: 8px 12px; border-left: 3px solid var(--blue-600); background: var(--sky-50); border-radius: var(--radius-sm); font-size: 14px; }
+.tg-citations { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.tg-citations a { font-size: 13px; color: var(--blue-600); text-decoration: underline; }
 
 .source-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .source-chip { padding: 12px 14px; border-radius: var(--radius-md); background: var(--sky-50); display: flex; flex-direction: column; gap: 2px; }

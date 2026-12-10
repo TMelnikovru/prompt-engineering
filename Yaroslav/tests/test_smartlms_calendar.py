@@ -81,9 +81,8 @@ def test_calendar_becomes_deadlines_with_exact_time_and_date_only():
     assert [r.attributes["facts"]["title"] for r in records] == [
         "ДЗ 3 по алгоритмам: срок сдачи",
         "Коллоквиум",
-        "Reading closes",
     ]
-    exact, date_only, _ = (r.attributes["facts"] for r in records)
+    exact, date_only = (r.attributes["facts"] for r in records)
     assert exact["due_at"] == "2026-11-20T23:59:00+03:00" and exact["course"] == "Алгоритмы"
     assert "Решить задачи 1–5, прислать PDF." in records[0].text
     # Дата без времени не превращается в 23:59.

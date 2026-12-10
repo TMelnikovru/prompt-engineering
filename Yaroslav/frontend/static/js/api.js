@@ -24,10 +24,13 @@ export async function fetchDashboard(scenario = "default", profileSourceId = nul
       query.set("include_telegram", "true");
       if (options.program) query.set("program", options.program);
     }
-    // План дня считается на сервере и для реальных заданий: передаём время и отметки «Готово».
+    // План дня считается на сервере и для реальных заданий: передаём время, «Готово» и скрытые.
     query.set("available_minutes", String(options.availableMinutes ?? 120));
     query.set("completed", (options.completed || [])
       .filter((id) => id.startsWith("fake-") === fake).slice(-50).join(","));
+    if (!fake && options.hidden?.length) {
+      query.set("hidden", options.hidden.slice(-50).join(","));
+    }
     const response = await fetch("/api/v1/dashboard?" + query, {
       signal: controller.signal,
       headers: { Accept: "application/json" },

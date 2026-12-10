@@ -96,6 +96,17 @@
             }
           },
           {
+            "name": "hidden",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 4000,
+              "default": "",
+              "title": "Hidden"
+            }
+          },
+          {
             "name": "include_telegram",
             "in": "query",
             "required": false,

@@ -53,11 +53,11 @@
           <a class="nav-link" href="#timetable" data-nav="timetable"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#calendar"></use></svg>Расписание</a>
           <a class="nav-link" href="#recommendations" data-nav="recommendations"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#compass"></use></svg>Активности<span class="nav-count" id="nav-rec-count"></span></a>
           <a class="nav-link" href="#tasks" data-nav="tasks"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#tasks"></use></svg>Задания<span class="nav-count" id="nav-task-count"></span></a>
+          <a class="nav-link" href="#telegram" data-nav="telegram"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#chat"></use></svg>Telegram<span class="nav-count" id="nav-tg-count"></span></a>
           <a class="nav-link" href="#materials" data-nav="materials"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#doc"></use></svg>Материалы</a>
           <a class="nav-link" href="#summary" data-nav="summary"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#spark"></use></svg>Сводка</a>
           <a class="nav-link" href="#grades" data-nav="grades"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#grades"></use></svg>Оценки</a>
           <a class="nav-link" href="#fkn" data-nav="fkn"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#campus"></use></svg>ФКН</a>
-          <a class="nav-link" href="/telegram"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#chat"></use></svg>Сводка Telegram</a>
           <a class="nav-link" href="#settings" data-nav="settings"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#settings"></use></svg>Настройки</a>
         </nav>
       </div>
@@ -336,9 +336,12 @@
               <button type="button" data-filter="no-deadline" aria-pressed="false">Без срока</button>
               <button type="button" data-filter="done" aria-pressed="false">Готово</button>
             </div>
-            <label class="select-wrap">Курс
-              <select class="select" id="course-filter"><option value="">Все курсы</option></select>
-            </label>
+            <div class="toolbar-group">
+              <label class="select-wrap">Курс
+                <select class="select" id="course-filter"><option value="">Все курсы</option></select>
+              </label>
+              <button class="button button-ghost rec-btn-sm" id="tasks-restore-hidden" type="button" hidden>Показать скрытые</button>
+            </div>
           </div>
           <ul class="task-list" id="task-list"></ul>
           <div class="empty-state" id="tasks-empty" hidden>
@@ -347,24 +350,25 @@
           </div>
         </section>
 
-        <section class="view" id="view-sources" data-view="sources" tabindex="-1" aria-labelledby="sources-title" hidden>
+        <section class="view" id="view-telegram" data-view="telegram" tabindex="-1" aria-labelledby="tg-view-title" hidden>
           <div class="view-heading">
             <div>
-              <h1 class="view-title" id="sources-title">Источники</h1>
-              <p class="view-lead" id="sources-lead"></p>
+              <span class="eyebrow">Личный Telegram · папка ВШЭ</span>
+              <h1 class="view-title" id="tg-view-title">Telegram</h1>
+              <p class="view-lead">Автоматически следит за твоими учебными группами и каналами: ловит новые контесты, ДЗ, материалы и переносы сроков.</p>
             </div>
+            <button class="button button-primary" id="watcher-scan-button" type="button">
+              <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#refresh"></use></svg>
+              <span>Проверить Telegram</span>
+            </button>
           </div>
-          <p class="settings-hint">Вики ФКН и Telegram-каналы ФКН загружаются по данным профиля и обновляются автоматически.</p>
+
           <section class="panel watcher-panel" id="watcher-panel" aria-labelledby="watcher-title">
             <div class="panel-heading">
               <div>
-                <h2 class="panel-title" id="watcher-title">Telegram-агент (мониторинг чатов)</h2>
-                <p class="settings-hint" id="watcher-subtitle">Следит за папкой Telegram и автоматически добавляет новые контесты, ДЗ, материалы и переносы сроков.</p>
+                <h2 class="panel-title" id="watcher-title">Telegram-агент (автомониторинг)</h2>
+                <p class="settings-hint" id="watcher-subtitle">Находки сразу попадают в «Задания» и «План на сегодня» с цитатой, ссылкой и кнопкой отмены.</p>
               </div>
-              <button class="button button-primary rec-btn-sm" id="watcher-scan-button" type="button">
-                <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#refresh"></use></svg>
-                <span>Проверить Telegram</span>
-              </button>
             </div>
             <div class="watcher-badges" id="watcher-badges"></div>
             <p class="source-error" id="watcher-error" hidden></p>
@@ -392,9 +396,49 @@
             <div class="watcher-items-block">
               <h3 class="section-label" id="watcher-items-heading">Находки из Telegram</h3>
               <ul class="watcher-items-list" id="watcher-items-list"></ul>
-              <p class="settings-hint" id="watcher-items-empty">Пока ничего не найдено — нажми «Проверить Telegram» после входа в аккаунт.</p>
+              <p class="settings-hint" id="watcher-items-empty">Пока ничего не найдено — нажми «Проверить Telegram» после входа в аккаунт или проверь на тестовом сообщении выше.</p>
             </div>
           </section>
+
+          <details class="panel tg-digest-details" id="tg-digest-details">
+            <summary class="panel-heading tg-digest-summary">
+              <div>
+                <h2 class="panel-title">ИИ-сводка переписки (операторский доступ)</h2>
+                <p class="settings-hint">Полный дайджест сохранённой переписки из PostgreSQL по ключу оператора.</p>
+              </div>
+              <span class="panel-link">Развернуть</span>
+            </summary>
+            <div class="tg-digest-body">
+              <form id="tg-access-form" class="tg-access-form">
+                <label class="field">Ключ доступа к учебным данным
+                  <input class="input" id="tg-access-token" type="password" autocomplete="off" required placeholder="Ключ оператора сайта (HSE_INGESTION_TOKEN)">
+                </label>
+                <div class="rec-channels-form-actions">
+                  <button class="button button-primary rec-btn-sm" type="submit">Открыть сводку</button>
+                  <span class="settings-hint">Ключ хранится только в памяти этой вкладки до её закрытия.</span>
+                </div>
+              </form>
+              <div class="rec-channels-form-actions" id="tg-digest-controls" hidden>
+                <button class="button button-primary rec-btn-sm" id="tg-digest-refresh" type="button">Прочитать чаты и обновить сводку</button>
+                <button class="button button-ghost rec-btn-sm" id="tg-digest-reload" type="button">Показать сохранённую</button>
+                <button class="button button-ghost rec-btn-sm" id="tg-digest-logout" type="button">Закрыть доступ</button>
+              </div>
+              <p class="settings-hint" id="tg-digest-feedback" role="status" aria-live="polite"></p>
+              <div class="tg-digest-output" id="tg-digest-connection" hidden></div>
+              <div class="tg-digest-output" id="tg-digest-content" hidden></div>
+            </div>
+          </details>
+        </section>
+
+        <section class="view" id="view-sources" data-view="sources" tabindex="-1" aria-labelledby="sources-title" hidden>
+          <div class="view-heading">
+            <div>
+              <h1 class="view-title" id="sources-title">Источники</h1>
+              <p class="view-lead" id="sources-lead"></p>
+            </div>
+            <a class="button button-ghost" href="#telegram">Открыть Telegram-агент →</a>
+          </div>
+          <p class="settings-hint">Вики ФКН и Telegram-каналы ФКН загружаются по данным профиля и обновляются автоматически.</p>
           <ul class="source-grid" id="source-grid"></ul>
           <div class="callout">
             <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#info"></use></svg>
