@@ -146,3 +146,68 @@ export const fetchRecommendations = (options = {}) =>
 
 export const refreshRecommendations = (options = {}) =>
   recommendationsRequest("/api/v1/recommendations/refresh", options, "POST");
+
+async function watcherRequest(path, options = {}, timeoutMs = 45000) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(path, {
+      ...options,
+      signal: controller.signal,
+      headers: { Accept: "application/json", ...(options.headers || {}) },
+    });
+    const body = await response.json();
+    if (!response.ok) {
+      throw new ApiError(
+        body.error?.message || "Telegram-агент временно недоступен.",
+        response.status,
+        body.error?.retryable ?? response.status >= 500,
+      );
+    }
+    return body;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(
+      error.name === "AbortError"
+        ? "Telegram-агент отвечает слишком долго. Попробуй ещё раз."
+        : "Не получилось связаться с Telegram-агентом.",
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export const fetchWatcherStatus = () =>
+  watcherRequest("/api/v1/telegram/watcher/status", { method: "GET" }, 15000);
+
+export const scanTelegramWatcher = (wikiSourceId = null) =>
+  watcherRequest(
+    "/api/v1/telegram/watcher/scan",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(wikiSourceId ? { wiki_source_id: wikiSourceId } : {}),
+    },
+    90000,
+  );
+
+export const dismissWatcherItem = (itemId) =>
+  watcherRequest(`/api/v1/telegram/watcher/items/${encodeURIComponent(itemId)}/dismiss`, {
+    method: "POST",
+  });
+
+export const restoreWatcherItem = (itemId) =>
+  watcherRequest(`/api/v1/telegram/watcher/items/${encodeURIComponent(itemId)}/restore`, {
+    method: "POST",
+  });
+
+export const testAnalyzeTelegramMessage = (payload) =>
+  watcherRequest(
+    "/api/v1/telegram/watcher/test-analyze",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    45000,
+  );

@@ -23,6 +23,7 @@ from app.services.fake_data import get_fake_dashboard
 from app.services.library import list_sources
 from app.services.planner import build_plan
 from app.services.recommendations import telegram_curriculum_tasks
+from app.services.telegram_watcher import apply_watcher_to_dashboard
 from app.services.wiki_study import build_wiki_study_curriculum, wiki_study_snapshot
 
 router = APIRouter(prefix="/api/v1", tags=["dashboard"])
@@ -151,6 +152,12 @@ async def dashboard(
                         result.sources[index] = wiki_source
                         break
                 connected_any = connected_any or wiki_source.status in {"connected", "partial"}
+
+        # Применяем находки Telegram-агента (новые контесты/ДЗ, переносы сроков, отмены, материалы)
+        # ДО отсечения просроченных дедлайнов, чтобы перенесённые КР/ДЗ вернулись в план.
+        watcher_applied = apply_watcher_to_dashboard(result, settings)
+        if watcher_applied:
+            connected_any = True
 
         # Просроченные дедлайны старше 1 дня убираем, чтобы не захламлять задания и план.
         zone = ZoneInfo(settings.timezone)

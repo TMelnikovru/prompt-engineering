@@ -13,6 +13,7 @@
 > - Telegram из ветки `telegram` перенесён сюда, добавлена поддержка папок Telegram (`HSE_TELEGRAM_FOLDER=ВШЭ`, `python -m app.telegram_cli folders`): [docs/TELEGRAM.md](docs/TELEGRAM.md).
 > - Telegram-бот (группы, напоминания о сроках, `/plan`, `/events`) и открытые каналы ВШЭ через t.me/s (по умолчанию «ФКН НИУ ВШЭ», «ФКН внеучебка», «ФКН со звёздочкой», ЦНО ФКН и ПАД ФКН): [docs/TELEGRAM_BOT.md](docs/TELEGRAM_BOT.md).
 > - **Рекомендации ближайших курсов и лекций из дайджестов Telegram**: раздел «Курсы и лекции» (`#recommendations`), виджет на «Сегодня», API `/api/v1/recommendations` и CLI `python -m app.recommendations list` (работает сразу с живыми каналами ФКН даже без PostgreSQL и ключей API).
+> - **Telegram-агент мониторинга личных чатов и каналов (MTProto + Gemini API)**: следит за папкой Telegram (`HSE_TELEGRAM_FOLDER=ВШЭ`) и/или выбранными чатами, локально отфильтровывает бытовой шум, извлекает через `GEMINI_API_KEY` (`gemini-2.5-flash`) новые контесты/ДЗ/материалы и переносы/отмены сроков, автоматически применяет их в ВАСЮ с бейджем «Из Telegram», цитатой-ссылкой и кнопкой отмены/возврата (раздел «Источники» → «Telegram-агент», CLI `python -m app.telegram_watcher_cli scan`).
 > - Работает на Windows: локальный PostgreSQL и `python -m app.serve` (см. docs/SMARTLMS.md),
 >   все тесты, включая интеграционные с PostgreSQL, проходят.
 

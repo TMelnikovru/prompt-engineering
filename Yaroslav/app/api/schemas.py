@@ -53,6 +53,9 @@ class Task(BaseModel):
     due_requires_confirmation: bool = False
     deadline_changed: str | None = None
     previous_due_at: AwareDatetime | None = None
+    previous_due_date: date | None = None
+    watcher_item_id: str | None = None
+    watcher_action: Literal["add_task", "update_deadline"] | None = None
 
     @model_validator(mode="after")
     def one_deadline_representation(self) -> "Task":

@@ -1,4 +1,12 @@
-import { fetchDashboard, fetchSummary } from "./api.js";
+import {
+  dismissWatcherItem,
+  fetchDashboard,
+  fetchSummary,
+  fetchWatcherStatus,
+  restoreWatcherItem,
+  scanTelegramWatcher,
+  testAnalyzeTelegramMessage,
+} from "./api.js";
 import { sourceStatusLabel, sourceNeedsAttention } from "./source-status.js";
 import { savedDsbaSelection, savedDataSource, setupDsba } from "./dsba.js";
 import { createSummaryLoader } from "./summary.js";
@@ -353,6 +361,7 @@ function renderPlan() {
 
     const card = node("div", "plan-card");
     const course = node("span", "plan-course", task ? task.course + ", " + dueShort(task) : "");
+    if (task?.watcher_item_id) course.append(node("span", "tg-chip", "Из Telegram"));
     if (task && changeFor(task)) course.append(node("span", "changed-chip", "срок перенесён"));
     if (task && isDone(task)) course.append(node("span", "chip chip-done", "готово"));
     card.append(course, node("strong", "plan-title", task?.title || "Учебная задача"));
@@ -425,6 +434,7 @@ function renderDeadlines() {
     if (due.kind === "unknown") note = ", срок не указан";
     const meta = node("span", "", task.course + note);
     if (changeFor(task)) meta.prepend(node("span", "changed-chip", "перенесён"), document.createTextNode(" "));
+    if (task.watcher_item_id) meta.prepend(node("span", "tg-chip", "Из Telegram"), document.createTextNode(" "));
     copy.append(node("strong", "", task.title), meta);
     if (task.evidence[0]) copy.append(node("span", "deadline-source", sourceName(task.evidence[0].source_id)));
     item.append(dateTile(task), copy);
@@ -591,6 +601,15 @@ function taskCard(task) {
   const tone = isDone(task) ? "" : offset === 0 ? " chip-today" : offset < 0 && offset !== null ? " chip-overdue" : "";
   const dueChip = node("span", "chip" + tone, deadlineText(task));
   meta.append(dueChip);
+  if (task.watcher_item_id) {
+    meta.append(
+      node(
+        "span",
+        "tg-chip",
+        task.watcher_action === "update_deadline" ? "Из Telegram · перенос" : "Из Telegram",
+      ),
+    );
+  }
   if (changeFor(task)) meta.append(node("span", "changed-chip", "срок перенесён"));
   const minutes = minutesFor(task);
   if (minutes) meta.append(node("span", "chip", "≈ " + minutes + " мин"));
@@ -622,6 +641,32 @@ function taskCard(task) {
     link.rel = "noopener noreferrer";
     link.prepend(icon("external"));
     actions.append(link);
+  }
+  if (task.watcher_item_id) {
+    const revert = node(
+      "button",
+      "button button-ghost",
+      task.watcher_action === "update_deadline" ? "Отменить перенос" : "Скрыть из Telegram",
+    );
+    revert.type = "button";
+    revert.addEventListener("click", async () => {
+      revert.disabled = true;
+      try {
+        await dismissWatcherItem(task.watcher_item_id);
+        toast(
+          task.watcher_action === "update_deadline"
+            ? "Перенос срока отменён"
+            : "Задание из Telegram скрыто",
+          "План дня пересчитывается. Вернуть можно в разделе «Источники».",
+        );
+        await loadDashboard();
+        loadWatcherPanel();
+      } catch (err) {
+        revert.disabled = false;
+        toast("Не удалось отменить", err.message, "error");
+      }
+    });
+    actions.append(revert);
   }
   if (task.status !== "done" || state.done.has(task.id)) {
     const done = node("button", "button button-primary", state.done.has(task.id) ? "Вернуть в работу" : "Готово");
@@ -960,6 +1005,210 @@ function renderSources() {
   $("#nav-source-alert").hidden = !alert;
 }
 
+const watcherActionLabels = {
+  add_task: "Новое задание",
+  update_deadline: "Перенос срока",
+  cancel_task: "Отмена",
+  add_material: "Материал",
+};
+
+function renderWatcherPanel(data) {
+  const badges = $("#watcher-badges");
+  const setup = $("#watcher-setup");
+  const errorBox = $("#watcher-error");
+  const list = $("#watcher-items-list");
+  const empty = $("#watcher-items-empty");
+
+  const chips = [];
+  chips.push(node(
+    "span",
+    "chip",
+    data.telegram_authorized
+      ? "Telegram: аккаунт подключён"
+      : data.telegram_configured
+        ? "Telegram: нужен вход в терминале"
+        : "Telegram: не задан API ID/Hash",
+  ));
+  chips.push(node(
+    "span",
+    "chip",
+    data.gemini_configured
+      ? "ИИ: " + data.gemini_model
+      : "ИИ: локальный префильтр (без GEMINI_API_KEY)",
+  ));
+  const scopeLabel = data.all_groups
+    ? "Охват: все группы и каналы"
+    : data.folder
+      ? "Папка: «" + data.folder + "»"
+      : data.extra_chats?.length
+        ? "Чатов: " + data.extra_chats.length
+        : "Папка не задана";
+  chips.push(node("span", "chip", scopeLabel));
+  if (data.watched_chats?.length) {
+    chips.push(node("span", "chip", "Отслеживается чатов: " + data.watched_chats.length));
+  }
+  if (data.last_run_at) {
+    chips.push(node("span", "chip", "Проверка: " + moment(data.last_run_at)));
+  }
+  badges.replaceChildren(...chips);
+
+  errorBox.hidden = !data.last_error;
+  errorBox.textContent = data.last_error || "";
+
+  const setupLines = [];
+  if (!data.telegram_configured) {
+    setupLines.push("1. Добавь HSE_TELEGRAM_API_ID и HSE_TELEGRAM_API_HASH в .env (получить на my.telegram.org/apps).");
+  }
+  if (!data.telegram_authorized) {
+    setupLines.push("2. Авторизуй сессию один раз: python -m app.telegram_cli login");
+  }
+  if (!data.scope_configured) {
+    setupLines.push("3. Укажи папку в .env: HSE_TELEGRAM_FOLDER=ВШЭ (или HSE_TELEGRAM_WATCHER_ALL_GROUPS=true).");
+  }
+  if (!data.gemini_configured) {
+    setupLines.push("4. Добавь GEMINI_API_KEY в .env (ключ с aistudio.google.com/apikey) для точного ИИ-разбора сообщений.");
+  }
+  setup.hidden = setupLines.length === 0;
+  if (setupLines.length) {
+    setup.replaceChildren(...setupLines.map((line) => node("p", "", line)));
+  }
+
+  const allItems = [
+    ...(data.applied_items || []),
+    ...(data.dismissed_items || []),
+  ];
+  $("#watcher-items-heading").textContent =
+    "Находки из Telegram (" + (data.applied_items?.length || 0) + " активно)";
+  empty.hidden = allItems.length > 0;
+
+  list.replaceChildren(...allItems.map((item) => {
+    const li = node("li", "watcher-item" + (item.status === "dismissed" ? " is-dismissed" : ""));
+    const main = node("div", "watcher-item-main");
+    const head = node("div", "watcher-item-head");
+    head.append(
+      node("span", "tg-chip", watcherActionLabels[item.action] || item.action),
+      node("strong", "", item.course + " · " + item.title),
+    );
+    if (item.due_at || item.due_date) {
+      head.append(node("span", "chip", signatureText(item.due_at || item.due_date)));
+    }
+    if (item.status === "dismissed") {
+      head.append(node("span", "chip", "отменено"));
+    }
+    main.append(head);
+    if (item.reason) main.append(node("p", "watcher-item-quote", item.reason));
+    main.append(node("p", "watcher-item-quote", "«" + item.evidence_quote + "» — " + item.chat_name));
+
+    const actions = node("div", "watcher-item-actions");
+    if (item.message_url) {
+      const link = node("a", "button button-ghost rec-btn-sm", "Сообщение");
+      link.href = item.message_url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      actions.append(link);
+    }
+    const toggle = node(
+      "button",
+      "button button-ghost rec-btn-sm",
+      item.status === "applied" ? "Отменить" : "Вернуть",
+    );
+    toggle.type = "button";
+    toggle.addEventListener("click", async () => {
+      toggle.disabled = true;
+      try {
+        if (item.status === "applied") {
+          await dismissWatcherItem(item.id);
+          toast("Изменение отменено", item.title);
+        } else {
+          await restoreWatcherItem(item.id);
+          toast("Изменение возвращено в ВАСЮ", item.title);
+        }
+        await loadDashboard();
+        await loadWatcherPanel();
+      } catch (err) {
+        toggle.disabled = false;
+        toast("Ошибка", err.message, "error");
+      }
+    });
+    actions.append(toggle);
+    li.append(main, actions);
+    return li;
+  }));
+}
+
+async function loadWatcherPanel() {
+  try {
+    const data = await fetchWatcherStatus();
+    renderWatcherPanel(data);
+  } catch (err) {
+    $("#watcher-error").hidden = false;
+    $("#watcher-error").textContent = err.message;
+  }
+}
+
+$("#watcher-scan-button").addEventListener("click", async () => {
+  const button = $("#watcher-scan-button");
+  button.disabled = true;
+  button.classList.add("is-loading");
+  try {
+    const result = await scanTelegramWatcher(
+      state.dsbaSourceId?.startsWith("wiki:") ? state.dsbaSourceId : null,
+    );
+    const created = result.stats?.actions_created || 0;
+    const scanned = result.stats?.chats_scanned || 0;
+    toast(
+      "Telegram проверен",
+      created
+        ? "Проверено чатов: " + scanned + ", новых изменений: " + created
+        : "Проверено чатов: " + scanned + ", новых учебных изменений пока нет.",
+    );
+    await loadDashboard();
+    await loadWatcherPanel();
+  } catch (err) {
+    toast("Проверка Telegram не удалась", err.message, "error");
+    await loadWatcherPanel();
+  } finally {
+    button.disabled = false;
+    button.classList.remove("is-loading");
+  }
+});
+
+$("#watcher-test-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = $("#watcher-test-submit");
+  const text = form.elements.text.value.trim();
+  if (!text) return;
+  submit.disabled = true;
+  try {
+    const res = await testAnalyzeTelegramMessage({
+      messages: [
+        {
+          chat_name: form.elements.chat_name.value.trim() || "Учебный чат",
+          sender: form.elements.sender.value.trim() || "Преподаватель",
+          text,
+        },
+      ],
+      wiki_source_id: state.dsbaSourceId?.startsWith("wiki:") ? state.dsbaSourceId : null,
+    });
+    if (res.created > 0 || res.updated > 0) {
+      toast(
+        "Агент нашёл " + (res.created + res.updated) + " " + plural(res.created + res.updated, "изменение", "изменения", "изменений"),
+        "Применено в ВАСЮ (" + res.ai_backend + "). Проверь «Задания» и «План на сегодня».",
+      );
+      form.elements.text.value = "";
+    } else {
+      toast("Ничего не добавлено", "Агент не увидел в сообщении нового задания, срока или материала.");
+    }
+    await loadDashboard();
+    await loadWatcherPanel();
+  } catch (err) {
+    toast("Ошибка разбора", err.message, "error");
+  } finally {
+    submit.disabled = false;
+  }
+});
+
 /* ---------- Настройки ---------- */
 function renderSettings() {
   const form = $("#settings-form");
@@ -1036,6 +1285,7 @@ function showView({ focus = true } = {}) {
     viewAnimation = current.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
   }
   if (name === "summary" && !summaryLoader.loaded) loadSummary();
+  if (name === "sources") loadWatcherPanel();
   if (name === "recommendations") recommendationsController.ensureLoaded();
   if (name === "timetable") {
     recommendationsController.ensureLoaded();

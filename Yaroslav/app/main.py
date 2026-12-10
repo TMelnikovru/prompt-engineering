@@ -13,11 +13,13 @@ from app.api.dsba import router as dsba_router
 from app.api.ingestion import router as ingestion_router
 from app.api.recommendations import router as recommendations_router
 from app.api.routes import router
+from app.api.telegram_watcher import router as telegram_watcher_router
 from app.api.wiki_study import router as wiki_study_router
 from app.config import Settings
 from app.db.session import Database
 from app.services.fake_data import FAKE_MATERIALS
 from app.services.recommendations import fetch_live_public_posts, load_persisted_telegram_cache
+from app.services.telegram_watcher import scan_telegram_watcher
 from app.services.wiki_study import load_persisted_profiles, refresh_persisted_wiki_profiles
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,6 +45,29 @@ async def _local_auto_refresh_loop(database: Database | None, settings: Settings
         await asyncio.sleep(settings.local_refresh_interval_seconds)
 
 
+async def _telegram_watcher_loop(database: Database | None, settings: Settings) -> None:
+    """Фоново проверяет личный Telegram (папка ВШЭ / выбранные чаты) и применяет обновления."""
+    await asyncio.sleep(15)
+    while True:
+        try:
+            has_session = (
+                bool(settings.telegram_api_id and settings.telegram_api_hash)
+                and settings.telegram_session_path.expanduser().is_file()
+            )
+            has_scope = bool(
+                settings.telegram_watcher_all_groups
+                or settings.telegram_folder
+                or settings.telegram_chats
+            )
+            if has_session and has_scope:
+                await scan_telegram_watcher(database, settings)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        await asyncio.sleep(settings.telegram_watcher_interval_seconds)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or Settings()
 
@@ -53,17 +78,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         load_persisted_profiles(resolved_settings)
         load_persisted_telegram_cache(resolved_settings)
         refresh_task: asyncio.Task | None = None
+        watcher_task: asyncio.Task | None = None
         if resolved_settings.local_auto_refresh and not resolved_settings.demo_mode:
             refresh_task = asyncio.create_task(
                 _local_auto_refresh_loop(database, resolved_settings)
             )
+            if resolved_settings.telegram_watcher_enabled:
+                watcher_task = asyncio.create_task(
+                    _telegram_watcher_loop(database, resolved_settings)
+                )
         try:
             yield
         finally:
-            if refresh_task is not None:
-                refresh_task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await refresh_task
+            for bg_task in (refresh_task, watcher_task):
+                if bg_task is not None:
+                    bg_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await bg_task
             if database is not None:
                 await database.close()
             application.state.database = None
@@ -88,6 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(wiki_study_router)
     application.include_router(ingestion_router)
     application.include_router(recommendations_router)
+    application.include_router(telegram_watcher_router)
     static_root = ROOT / "frontend" / "static"
     digest = sha256()
     for asset in sorted(path for path in static_root.rglob("*") if path.is_file()):

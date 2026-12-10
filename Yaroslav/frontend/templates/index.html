@@ -355,6 +355,46 @@
             </div>
           </div>
           <p class="settings-hint">Вики ФКН и Telegram-каналы ФКН загружаются по данным профиля и обновляются автоматически.</p>
+          <section class="panel watcher-panel" id="watcher-panel" aria-labelledby="watcher-title">
+            <div class="panel-heading">
+              <div>
+                <h2 class="panel-title" id="watcher-title">Telegram-агент (мониторинг чатов)</h2>
+                <p class="settings-hint" id="watcher-subtitle">Следит за папкой Telegram и автоматически добавляет новые контесты, ДЗ, материалы и переносы сроков.</p>
+              </div>
+              <button class="button button-primary rec-btn-sm" id="watcher-scan-button" type="button">
+                <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#refresh"></use></svg>
+                <span>Проверить Telegram</span>
+              </button>
+            </div>
+            <div class="watcher-badges" id="watcher-badges"></div>
+            <p class="source-error" id="watcher-error" hidden></p>
+            <div class="watcher-setup" id="watcher-setup" hidden></div>
+            <details class="watcher-test-wrap" id="watcher-test-details">
+              <summary class="panel-link">Проверить разбор на тестовом сообщении</summary>
+              <form class="watcher-test-form" id="watcher-test-form">
+                <div class="watcher-test-row">
+                  <label class="field">Чат / предмет
+                    <input class="input" name="chat_name" value="C++ / ДМ (тест)" autocomplete="off">
+                  </label>
+                  <label class="field">Отправитель
+                    <input class="input" name="sender" value="Преподаватель" autocomplete="off">
+                  </label>
+                </div>
+                <label class="field">Текст сообщения из Telegram
+                  <textarea class="input watcher-textarea" name="text" rows="3" placeholder="Например: Ребята, КР по ДМ переносится на 18.12, а новый контест 6 по C++ открыт до 15.12 23:59" required></textarea>
+                </label>
+                <div class="rec-channels-form-actions">
+                  <button class="button button-primary rec-btn-sm" id="watcher-test-submit" type="submit">Разобрать и добавить в ВАСЮ</button>
+                  <span class="settings-hint">Сработает тот же конвейер агента. Результат можно сразу отменить.</span>
+                </div>
+              </form>
+            </details>
+            <div class="watcher-items-block">
+              <h3 class="section-label" id="watcher-items-heading">Находки из Telegram</h3>
+              <ul class="watcher-items-list" id="watcher-items-list"></ul>
+              <p class="settings-hint" id="watcher-items-empty">Пока ничего не найдено — нажми «Проверить Telegram» после входа в аккаунт.</p>
+            </div>
+          </section>
           <ul class="source-grid" id="source-grid"></ul>
           <div class="callout">
             <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#info"></use></svg>

@@ -1421,6 +1421,262 @@
           }
         }
       }
+    },
+    "/api/v1/telegram/watcher/status": {
+      "get": {
+        "tags": [
+          "Telegram-агент"
+        ],
+        "summary": "Состояние Telegram-агента и список найденных изменений",
+        "operationId": "status_api_v1_telegram_watcher_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Status Api V1 Telegram Watcher Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/telegram/watcher/scan": {
+      "post": {
+        "tags": [
+          "Telegram-агент"
+        ],
+        "summary": "Проверить группы и каналы Telegram прямо сейчас",
+        "operationId": "scan_api_v1_telegram_watcher_scan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WatcherScanRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Scan Api V1 Telegram Watcher Scan Post"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/telegram/watcher/items/{item_id}/dismiss": {
+      "post": {
+        "tags": [
+          "Telegram-агент"
+        ],
+        "summary": "Отменить или скрыть изменение, найденное Telegram-агентом",
+        "operationId": "dismiss_item_api_v1_telegram_watcher_items__item_id__dismiss_post",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Dismiss Item Api V1 Telegram Watcher Items  Item Id  Dismiss Post"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/telegram/watcher/items/{item_id}/restore": {
+      "post": {
+        "tags": [
+          "Telegram-агент"
+        ],
+        "summary": "Вернуть отменённое изменение Telegram-агента обратно в ВАСЮ",
+        "operationId": "restore_item_api_v1_telegram_watcher_items__item_id__restore_post",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Restore Item Api V1 Telegram Watcher Items  Item Id  Restore Post"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/telegram/watcher/test-analyze": {
+      "post": {
+        "tags": [
+          "Telegram-агент"
+        ],
+        "summary": "Проверить разбор сообщения агентом и применить его в ВАСЮ",
+        "operationId": "test_analyze_api_v1_telegram_watcher_test_analyze_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatcherTestAnalyzeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Test Analyze Api V1 Telegram Watcher Test Analyze Post"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2506,6 +2762,46 @@
         ],
         "title": "RecommendedEvent"
       },
+      "SampleTelegramMessage": {
+        "properties": {
+          "chat_name": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Chat Name",
+            "default": "Учебный чат"
+          },
+          "sender": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Sender",
+            "default": "Преподаватель"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "SampleTelegramMessage"
+      },
       "Source": {
         "properties": {
           "id": {
@@ -2841,6 +3137,44 @@
               }
             ],
             "title": "Previous Due At"
+          },
+          "previous_due_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Due Date"
+          },
+          "watcher_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watcher Item Id"
+          },
+          "watcher_action": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "add_task",
+                  "update_deadline"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watcher Action"
           }
         },
         "type": "object",
@@ -2892,6 +3226,56 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WatcherScanRequest": {
+        "properties": {
+          "wiki_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^wiki:[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wiki Source Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "WatcherScanRequest"
+      },
+      "WatcherTestAnalyzeRequest": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/SampleTelegramMessage"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Messages"
+          },
+          "wiki_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^wiki:[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wiki Source Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "title": "WatcherTestAnalyzeRequest"
       },
       "WikiCatalog": {
         "properties": {

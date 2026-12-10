@@ -109,6 +109,20 @@ class Settings(BaseSettings):
     local_persistence: bool = True
     local_auto_refresh: bool = True
     local_refresh_interval_seconds: int = Field(default=600, ge=60, le=86400)
+    # Агент мониторинга личного Telegram (папка ВШЭ + выбранные чаты) через Gemini API.
+    telegram_watcher_enabled: bool = True
+    telegram_watcher_all_groups: bool = False
+    telegram_watcher_ignore_chats: list[str] = Field(default_factory=list, max_length=100)
+    telegram_watcher_interval_seconds: int = Field(default=300, ge=60, le=86400)
+    telegram_watcher_lookback_days: int = Field(default=7, ge=1, le=90)
+    telegram_watcher_max_messages_per_chat: int = Field(default=60, ge=5, le=300)
+    gemini_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GEMINI_API_KEY", "HSE_GEMINI_API_KEY"),
+        repr=False,
+    )
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
     # Бот @BotFather: группы, куда он добавлен, напоминания и /plan владельцу.
     telegram_bot_token: SecretStr | None = Field(default=None, repr=False)
     telegram_bot_owner: str | None = None
@@ -151,6 +165,7 @@ class Settings(BaseSettings):
     @field_validator(
         "wiki_api_url",
         "openai_base_url",
+        "gemini_base_url",
         "dsba_base_url",
         "mail_web_url",
         "mail_oauth_base_url",
