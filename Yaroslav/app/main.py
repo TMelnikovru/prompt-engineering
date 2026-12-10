@@ -10,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import __version__
 from app.api.dsba import router as dsba_router
+from app.api.google_classroom import router as google_classroom_router
 from app.api.ingestion import router as ingestion_router
 from app.api.recommendations import router as recommendations_router
 from app.api.routes import router
@@ -18,6 +19,7 @@ from app.api.wiki_study import router as wiki_study_router
 from app.config import Settings
 from app.db.session import Database
 from app.services.fake_data import FAKE_MATERIALS
+from app.services.google_classroom import load_classroom_tokens, sync_google_classroom
 from app.services.recommendations import fetch_live_public_posts, load_persisted_telegram_cache
 from app.services.telegram_watcher import scan_telegram_watcher
 from app.services.wiki_study import load_persisted_profiles, refresh_persisted_wiki_profiles
@@ -38,6 +40,8 @@ async def _local_auto_refresh_loop(database: Database | None, settings: Settings
                     list(settings.telegram_public_channels), settings, force_refresh=True
                 )
             await refresh_persisted_wiki_profiles(database, settings)
+            if load_classroom_tokens(settings) is not None:
+                await sync_google_classroom(settings)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -116,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.database = None
     application.include_router(router)
     application.include_router(dsba_router)
+    application.include_router(google_classroom_router)
     application.include_router(wiki_study_router)
     application.include_router(ingestion_router)
     application.include_router(recommendations_router)

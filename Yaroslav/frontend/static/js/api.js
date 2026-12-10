@@ -214,3 +214,12 @@ export const testAnalyzeTelegramMessage = (payload) =>
     },
     45000,
   );
+
+export const fetchClassroomStatus = () =>
+  watcherRequest("/api/v1/integrations/classroom/status", { method: "GET" }, 15000);
+
+export const syncGoogleClassroom = () =>
+  watcherRequest("/api/v1/integrations/classroom/sync", { method: "POST" }, 60000);
+
+export const disconnectGoogleClassroom = () =>
+  watcherRequest("/api/v1/integrations/classroom/disconnect", { method: "POST" }, 15000);

@@ -21,6 +21,7 @@ from app.connectors.smartlms_calendar import is_smartlms_noise
 from app.services.dashboard import get_dashboard
 from app.services.dsba import dsba_materials, dsba_tasks, task_sort_key
 from app.services.fake_data import get_fake_dashboard
+from app.services.google_classroom import apply_classroom_to_dashboard
 from app.services.library import list_sources
 from app.services.planner import build_plan
 from app.services.recommendations import telegram_curriculum_tasks
@@ -158,6 +159,11 @@ async def dashboard(
                         result.sources[index] = wiki_source
                         break
                 connected_any = connected_any or wiki_source.status in {"connected", "partial"}
+
+        # Добавляем задания и статусы сдачи из Google Classroom (если подключён OAuth).
+        classroom_added = apply_classroom_to_dashboard(result, settings)
+        if classroom_added:
+            connected_any = True
 
         # Применяем находки Telegram-агента (новые контесты/ДЗ, переносы сроков, отмены, материалы)
         # ДО отсечения просроченных дедлайнов, чтобы перенесённые КР/ДЗ вернулись в план.

@@ -377,6 +377,203 @@
         }
       }
     },
+    "/api/v1/integrations/classroom/status": {
+      "get": {
+        "tags": [
+          "Google Classroom"
+        ],
+        "summary": "Состояние подключения Google Classroom OAuth",
+        "operationId": "status_api_v1_integrations_classroom_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Status Api V1 Integrations Classroom Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/classroom/auth": {
+      "get": {
+        "tags": [
+          "Google Classroom"
+        ],
+        "summary": "Перейти к входу через Google Classroom (OAuth 2.0, только чтение)",
+        "operationId": "auth_start_api_v1_integrations_classroom_auth_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Auth Start Api V1 Integrations Classroom Auth Get"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/classroom/callback": {
+      "get": {
+        "tags": [
+          "Google Classroom"
+        ],
+        "summary": "Обработка ответа Google OAuth и первичная синхронизация заданий",
+        "operationId": "auth_callback_api_v1_integrations_classroom_callback_get",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/classroom/sync": {
+      "post": {
+        "tags": [
+          "Google Classroom"
+        ],
+        "summary": "Обновить задания и дедлайны из Google Classroom",
+        "operationId": "sync_api_v1_integrations_classroom_sync_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Sync Api V1 Integrations Classroom Sync Post"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/classroom/disconnect": {
+      "post": {
+        "tags": [
+          "Google Classroom"
+        ],
+        "summary": "Отключить Google Classroom и удалить локальный токен",
+        "operationId": "disconnect_api_v1_integrations_classroom_disconnect_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Disconnect Api V1 Integrations Classroom Disconnect Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/integrations/wiki/catalog": {
       "get": {
         "tags": [

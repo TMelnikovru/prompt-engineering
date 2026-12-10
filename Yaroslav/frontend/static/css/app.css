@@ -341,6 +341,31 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .tg-digest-output blockquote { margin: 6px 0; padding: 8px 12px; border-left: 3px solid var(--blue-600); background: var(--sky-50); border-radius: var(--radius-sm); font-size: 14px; }
 .tg-citations { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .tg-citations a { font-size: 13px; color: var(--blue-600); text-decoration: underline; }
+.classroom-cta {
+  display: grid; gap: 14px;
+  border: 1px solid color-mix(in srgb, var(--blue-600) 24%, var(--line-soft));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--blue-600) 7%, var(--surface)), var(--surface) 65%);
+}
+.classroom-cta-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 20px; }
+.classroom-cta-copy { display: grid; gap: 4px; flex: 1 1 320px; min-width: 0; }
+.classroom-pill {
+  display: inline-flex; width: fit-content; align-items: center; padding: 2px 10px; border-radius: 999px;
+  background: color-mix(in srgb, #188038 15%, transparent); color: #137333;
+  font-size: 12px; font-weight: 700;
+}
+:root[data-theme="dark"] .classroom-pill { background: color-mix(in srgb, #34d399 18%, transparent); color: #6ee7b7; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .classroom-pill { background: color-mix(in srgb, #34d399 18%, transparent); color: #6ee7b7; }
+}
+.classroom-cta-title { margin: 0; font-size: 18px; line-height: 1.25; }
+.classroom-cta-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.classroom-setup-guide {
+  padding: 12px 14px; border-radius: var(--radius-sm);
+  background: var(--sky-50); border: 1px solid var(--line-soft); font-size: 14px; line-height: 1.5;
+}
+.classroom-setup-guide code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; word-break: break-all; }
+.classroom-setup-guide a { color: var(--blue-600); text-decoration: underline; }
+.classroom-setup-steps { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; }
 
 .source-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .source-chip { padding: 12px 14px; border-radius: var(--radius-md); background: var(--sky-50); display: flex; flex-direction: column; gap: 2px; }

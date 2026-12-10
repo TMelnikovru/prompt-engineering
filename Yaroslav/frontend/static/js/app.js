@@ -1,10 +1,13 @@
 import {
+  disconnectGoogleClassroom,
   dismissWatcherItem,
+  fetchClassroomStatus,
   fetchDashboard,
   fetchSummary,
   fetchWatcherStatus,
   restoreWatcherItem,
   scanTelegramWatcher,
+  syncGoogleClassroom,
   testAnalyzeTelegramMessage,
 } from "./api.js";
 import { sourceStatusLabel, sourceNeedsAttention } from "./source-status.js";
@@ -1377,6 +1380,135 @@ $("#tg-digest-logout").addEventListener("click", () => {
   $("#tg-digest-feedback").textContent = "Доступ закрыт.";
 });
 
+/* ---------- Google Classroom OAuth (рекомендация на «Сегодня» и управление в «Источниках») ---------- */
+let classroomStatus = null;
+
+function renderClassroomUi() {
+  const cta = $("#classroom-cta");
+  const setup = $("#classroom-setup-guide");
+  const connectBtn = $("#classroom-connect-btn");
+  const sourcesBar = $("#classroom-sources-bar");
+  const sourcesMeta = $("#classroom-sources-meta");
+  const sourcesConnect = $("#classroom-sources-connect");
+  const sourcesSync = $("#classroom-sources-sync");
+  const sourcesDisconnect = $("#classroom-sources-disconnect");
+
+  if (!classroomStatus || state.dataSource === "fake") {
+    cta.hidden = true;
+    sourcesBar.hidden = true;
+    return;
+  }
+
+  $("#classroom-redirect-uri").textContent = classroomStatus.redirect_uri;
+  const dismissed = Boolean(load("classroom-cta-dismissed", false));
+  cta.hidden = classroomStatus.connected || dismissed;
+  connectBtn.textContent = classroomStatus.configured
+    ? "Войти через Google Classroom"
+    : "Как подключить Google Classroom";
+  if (classroomStatus.configured) setup.hidden = true;
+
+  sourcesBar.hidden = false;
+  if (classroomStatus.connected) {
+    sourcesMeta.textContent =
+      "Подключено курсов: " + classroomStatus.courses_count
+      + ", заданий: " + classroomStatus.tasks_count
+      + (classroomStatus.last_synced_at ? " · обновлено " + moment(classroomStatus.last_synced_at) : "");
+    sourcesConnect.hidden = true;
+    sourcesSync.hidden = false;
+    sourcesDisconnect.hidden = false;
+  } else {
+    sourcesMeta.textContent = classroomStatus.configured
+      ? "Войди в Google, чтобы автоматически подгружать дедлайны и статусы сдачи."
+      : "Добавь HSE_GOOGLE_CLASSROOM_CLIENT_ID и SECRET в .env, чтобы включить вход в 1 клик.";
+    sourcesConnect.hidden = false;
+    sourcesConnect.textContent = classroomStatus.configured
+      ? "Войти через Google Classroom"
+      : "Показать инструкцию";
+    sourcesSync.hidden = true;
+    sourcesDisconnect.hidden = true;
+  }
+}
+
+async function loadClassroomStatus() {
+  try {
+    classroomStatus = await fetchClassroomStatus();
+    renderClassroomUi();
+  } catch {
+    classroomStatus = null;
+    renderClassroomUi();
+  }
+}
+
+function handleClassroomConnectClick() {
+  if (!classroomStatus) return;
+  if (classroomStatus.configured) {
+    location.href = "/api/v1/integrations/classroom/auth";
+    return;
+  }
+  const guide = $("#classroom-setup-guide");
+  guide.hidden = !guide.hidden;
+  if (state.view !== "today") {
+    save("classroom-cta-dismissed", false);
+    location.hash = "#today";
+    renderClassroomUi();
+    guide.hidden = false;
+  }
+}
+
+$("#classroom-connect-btn").addEventListener("click", handleClassroomConnectClick);
+$("#classroom-sources-connect").addEventListener("click", handleClassroomConnectClick);
+$("#classroom-dismiss-btn").addEventListener("click", () => {
+  save("classroom-cta-dismissed", true);
+  renderClassroomUi();
+  toast("Рекомендация скрыта", "Подключить Google Classroom можно позже в разделе «Источники».");
+});
+$("#classroom-sources-sync").addEventListener("click", async () => {
+  const btn = $("#classroom-sources-sync");
+  btn.disabled = true;
+  try {
+    const res = await syncGoogleClassroom();
+    toast("Google Classroom обновлён", "Курсов: " + res.courses_count + ", заданий: " + res.tasks_count);
+    await loadClassroomStatus();
+    await loadDashboard();
+  } catch (err) {
+    toast("Ошибка Google Classroom", err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
+$("#classroom-sources-disconnect").addEventListener("click", async () => {
+  const btn = $("#classroom-sources-disconnect");
+  btn.disabled = true;
+  try {
+    classroomStatus = await disconnectGoogleClassroom();
+    save("classroom-cta-dismissed", false);
+    renderClassroomUi();
+    toast("Google Classroom отключён");
+    await loadDashboard();
+  } catch (err) {
+    toast("Ошибка", err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+function checkClassroomCallbackNotice() {
+  const params = new URLSearchParams(location.search);
+  const flag = params.get("classroom");
+  if (!flag) return;
+  if (flag === "connected") {
+    toast("Google Classroom подключён", "Задания и сроки курсов добавлены в план дня.");
+  } else if (flag === "denied") {
+    toast("Вход в Google Classroom отменён", "Можно попробовать подключиться позже.");
+  } else {
+    toast("Не удалось подключить Google Classroom", params.get("classroom_code") || "Попробуй ещё раз.", "error");
+  }
+  params.delete("classroom");
+  params.delete("classroom_code");
+  const nextQuery = params.toString();
+  history.replaceState(null, "", location.pathname + (nextQuery ? "?" + nextQuery : "") + location.hash);
+}
+
 /* ---------- Настройки ---------- */
 function renderSettings() {
   const form = $("#settings-form");
@@ -1483,6 +1615,7 @@ function renderAll() {
   renderTasks();
   renderMaterials();
   renderSources();
+  renderClassroomUi();
   renderSettings();
   timetableController.render();
 }
@@ -1723,6 +1856,8 @@ const profileController = setupDsba(async (sourceId, resetPersonal, dataSource) 
 setInterval(() => {
   if ((state.dsbaSourceId || state.dataSource === "fake") && !document.hidden) loadDashboard();
 }, 60000);
+checkClassroomCallbackNotice();
 loadDashboard();
 loadWatcherPanel();
+loadClassroomStatus();
 recommendationsController.ensureLoaded();

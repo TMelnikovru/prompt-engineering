@@ -123,6 +123,14 @@ class Settings(BaseSettings):
     )
     gemini_model: str = "gemini-2.5-flash"
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    # Google Classroom OAuth 2.0 (read-only: курсы, задания, статусы сдачи).
+    google_classroom_client_id: str | None = None
+    google_classroom_client_secret: SecretStr | None = Field(default=None, repr=False)
+    google_classroom_redirect_uri: str | None = None
+    google_classroom_auth_url: str = "https://accounts.google.com/o/oauth2/v2/auth"
+    google_classroom_token_url: str = "https://oauth2.googleapis.com/token"
+    google_classroom_api_url: str = "https://classroom.googleapis.com/v1"
+    google_classroom_request_timeout: float = Field(default=20, ge=1, le=120)
     # Бот @BotFather: группы, куда он добавлен, напоминания и /plan владельцу.
     telegram_bot_token: SecretStr | None = Field(default=None, repr=False)
     telegram_bot_owner: str | None = None
@@ -166,6 +174,9 @@ class Settings(BaseSettings):
         "wiki_api_url",
         "openai_base_url",
         "gemini_base_url",
+        "google_classroom_auth_url",
+        "google_classroom_token_url",
+        "google_classroom_api_url",
         "dsba_base_url",
         "mail_web_url",
         "mail_oauth_base_url",

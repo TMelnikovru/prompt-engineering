@@ -118,6 +118,28 @@
             </svg>
           </section>
 
+          <section class="panel classroom-cta" id="classroom-cta" aria-labelledby="classroom-cta-title" hidden>
+            <div class="classroom-cta-row">
+              <div class="classroom-cta-copy">
+                <span class="classroom-pill">Рекомендация · Google Classroom</span>
+                <h2 class="classroom-cta-title" id="classroom-cta-title">Подключи Google Classroom в 1 клик</h2>
+                <p class="settings-hint" id="classroom-cta-text">Чтобы дедлайны по Calculus 1, Discrete Math и другим курсам твоей группы (и отметки о сдаче) приходили в план автоматически — только чтение.</p>
+              </div>
+              <div class="classroom-cta-actions">
+                <button class="button button-primary" id="classroom-connect-btn" type="button">Войти через Google Classroom</button>
+                <button class="button button-ghost" id="classroom-dismiss-btn" type="button">Позже</button>
+              </div>
+            </div>
+            <div class="classroom-setup-guide" id="classroom-setup-guide" hidden>
+              <p><strong>Чтобы заработал вход в 1 клик, добавь OAuth Client ID из Google Cloud Console в <code>.env</code>:</strong></p>
+              <ol class="classroom-setup-steps">
+                <li>Открой <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Google Cloud Console → Credentials</a>, включи <strong>Google Classroom API</strong> и создай <strong>OAuth client ID (Web application)</strong>.</li>
+                <li>Добавь <strong>Authorized redirect URI</strong>: <code id="classroom-redirect-uri">http://127.0.0.1:8000/api/v1/integrations/classroom/callback</code></li>
+                <li>Впиши в <code>Yaroslav/.env</code>: <code>HSE_GOOGLE_CLASSROOM_CLIENT_ID=...</code> и <code>HSE_GOOGLE_CLASSROOM_CLIENT_SECRET=...</code>, затем перезапусти ВАСЮ.</li>
+              </ol>
+            </div>
+          </section>
+
           <div class="today-grid">
             <section class="panel panel-plan" aria-labelledby="plan-title">
               <div class="panel-heading">
@@ -439,6 +461,19 @@
             <a class="button button-ghost" href="#telegram">Открыть Telegram-агент →</a>
           </div>
           <p class="settings-hint">Вики ФКН и Telegram-каналы ФКН загружаются по данным профиля и обновляются автоматически.</p>
+          <section class="panel classroom-sources-bar" id="classroom-sources-bar" hidden>
+            <div class="classroom-cta-row">
+              <div>
+                <h2 class="panel-title">Google Classroom</h2>
+                <p class="settings-hint" id="classroom-sources-meta"></p>
+              </div>
+              <div class="classroom-cta-actions">
+                <button class="button button-primary rec-btn-sm" id="classroom-sources-connect" type="button">Подключить Google Classroom</button>
+                <button class="button button-ghost rec-btn-sm" id="classroom-sources-sync" type="button" hidden>Обновить</button>
+                <button class="button button-ghost rec-btn-sm" id="classroom-sources-disconnect" type="button" hidden>Отключить</button>
+              </div>
+            </div>
+          </section>
           <ul class="source-grid" id="source-grid"></ul>
           <div class="callout">
             <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#info"></use></svg>
