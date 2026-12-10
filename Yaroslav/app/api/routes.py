@@ -158,9 +158,10 @@ async def dashboard(
         result.tasks = _drop_expired_tasks(result.tasks, now.date(), zone, max_overdue_days=1)
         wiki_deadlines_count = len(result.tasks)
 
-        # Добавляем ближайшие лекции, семинары и дедлайны регистрации из Telegram-дайджестов.
+        # Проверяем статус Telegram-каналов для панели «Источники», не смешивая
+        # лекции/события с домашними заданиями и дедлайнами сдачи в «Плане на сегодня».
         if include_telegram:
-            tg_tasks, tg_source = await telegram_curriculum_tasks(
+            _, tg_source = await telegram_curriculum_tasks(
                 database, settings, program=program, now=now
             )
             if tg_source is not None:
@@ -169,8 +170,6 @@ async def dashboard(
                         result.sources[index] = tg_source
                         break
                 connected_any = connected_any or tg_source.status in {"connected", "partial"}
-            if tg_tasks:
-                result.tasks = sorted([*result.tasks, *tg_tasks], key=task_sort_key)
 
         # Для программ без таблицы дедлайнов на Вики ФКН добавляем учебные блоки по материалам,
         # чтобы ежедневный план («План на сегодня») работал для каждого студента.
@@ -188,17 +187,20 @@ async def dashboard(
         if total or result.tasks or result.materials or connected_any:
             result.meta.mode = "live"
             if wiki_source_id:
-                sources_label = "Вики ФКН и Telegram" if include_telegram else "Вики ФКН"
+                tg_hint = (
+                    " Лекции и события из Telegram — в блоке «Активности»."
+                    if include_telegram
+                    else ""
+                )
                 result.meta.notice = (
-                    f"Загружено из {sources_label}: заданий и событий {len(result.tasks)}, "
-                    f"материалов {len(result.materials)} (только твоя программа и группа). "
-                    "Приоритеты и длительность в плане — рекомендации."
+                    f"Загружено из Вики ФКН: заданий {len(result.tasks)}, "
+                    f"материалов {len(result.materials)} (только твоя программа и группа)."
+                    f"{tg_hint}"
                 )
             elif include_telegram:
                 result.meta.notice = (
-                    f"Подключены Telegram-каналы ФКН: ближайших событий в плане "
-                    f"{len(result.tasks)}. "
-                    "Выбери программу и группу в профиле, чтобы добавить курсы с Вики ФКН."
+                    "Подключены Telegram-каналы ФКН — лекции и события доступны в «Активностях». "
+                    "Выбери программу и группу в профиле, чтобы загрузить домашки с Вики ФКН."
                 )
             else:
                 result.meta.notice = (

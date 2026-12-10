@@ -51,7 +51,7 @@
         <nav class="nav-group" aria-label="Учёба">
           <a class="nav-link" href="#today" data-nav="today"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#today"></use></svg>Сегодня</a>
           <a class="nav-link" href="#timetable" data-nav="timetable"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#calendar"></use></svg>Расписание</a>
-          <a class="nav-link" href="#recommendations" data-nav="recommendations"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#compass"></use></svg>Курсы и лекции<span class="nav-count" id="nav-rec-count"></span></a>
+          <a class="nav-link" href="#recommendations" data-nav="recommendations"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#compass"></use></svg>Активности<span class="nav-count" id="nav-rec-count"></span></a>
           <a class="nav-link" href="#tasks" data-nav="tasks"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#tasks"></use></svg>Задания<span class="nav-count" id="nav-task-count"></span></a>
           <a class="nav-link" href="#materials" data-nav="materials"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#doc"></use></svg>Материалы</a>
           <a class="nav-link" href="#summary" data-nav="summary"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#spark"></use></svg>Сводка</a>
@@ -159,15 +159,15 @@
           <section class="panel" id="today-recommendations-panel" aria-labelledby="today-rec-title">
             <div class="panel-heading">
               <div>
-                <h2 class="panel-title" id="today-rec-title">Скоро на ФКН: лекции и курсы</h2>
-                <p class="settings-hint">Рекомендации из дайджестов «ФКН НИУ ВШЭ», «ФКН внеучебка» и каналов ВШЭ.</p>
+                <h2 class="panel-title" id="today-rec-title">Активности: лекции, курсы и события</h2>
+                <p class="settings-hint">Открытые лекции, семинары, курсы, хакатоны и события из Telegram — отдельно от домашних заданий.</p>
               </div>
-              <a class="panel-link" href="#recommendations" id="today-rec-summary">Все рекомендации →</a>
+              <a class="panel-link" href="#recommendations" id="today-rec-summary">Все активности →</a>
             </div>
             <ul class="today-rec-grid" id="today-rec-list"></ul>
             <div class="empty-state" id="today-rec-empty" hidden>
-              <strong>Ближайших анонсов пока нет</strong>
-              <p>Открой раздел «Курсы и лекции», чтобы обновить каналы или настроить список.</p>
+              <strong>Ближайших активностей пока нет</strong>
+              <p>Открой раздел «Активности», чтобы обновить Telegram-каналы или добавить новые.</p>
             </div>
           </section>
 
@@ -251,8 +251,8 @@
           <div class="view-heading">
             <div>
               <span class="eyebrow">Дайджесты Telegram · папка «ВШЭ»</span>
-              <h1 class="view-title" id="rec-title">Курсы и лекции</h1>
-              <p class="view-lead">Ближайшие семинары, открытые лекции, курсы и события из каналов «ФКН НИУ ВШЭ», «ФКН внеучебка» и других каналов факультета.</p>
+              <h1 class="view-title" id="rec-title">Активности</h1>
+              <p class="view-lead">Открытые лекции, научные семинары, курсы, хакатоны и события из каналов «ФКН НИУ ВШЭ», «ФКН внеучебка» и других каналов факультета.</p>
             </div>
             <button class="button button-primary" id="rec-refresh" type="button">
               <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#refresh"></use></svg>

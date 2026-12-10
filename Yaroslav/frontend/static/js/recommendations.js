@@ -318,8 +318,8 @@ export function createRecommendationsController({ getProgram, onToast, onUpdated
       return;
     }
     empty.hidden = true;
-    if (summary) summary.textContent = `Все (${visible.length}) →`;
-    list.replaceChildren(...visible.slice(0, 4).map((item) => {
+    if (summary) summary.textContent = `Все активности (${visible.length}) →`;
+    list.replaceChildren(...visible.slice(0, 6).map((item) => {
       const li = node("li", "today-rec-item");
       const top = node("div", "today-rec-top");
       top.append(
@@ -328,7 +328,10 @@ export function createRecommendationsController({ getProgram, onToast, onUpdated
         node("span", "today-rec-when", formatWhen(item, tz)),
       );
       const title = node("strong", "today-rec-title", item.title);
-      const sub = node("p", "today-rec-reason", item.reasons?.[0] || item.source_title);
+      const subText = item.registration_deadline_text
+        ? `Регистрация: ${item.registration_deadline_text}`
+        : (item.location || item.reasons?.[0] || item.source_title);
+      const sub = node("p", "today-rec-reason", subText);
       const links = node("div", "today-rec-links");
       const href = safeHref(item.details_url || item.source_url);
       if (href) {
