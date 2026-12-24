@@ -1,11 +1,22 @@
 import json
 import os
-import select
+import queue
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
+
+
+def first_line(stream, timeout):
+    """Ждёт строку в потоке: select() в Windows не работает с pipe."""
+    lines = queue.Queue()
+    threading.Thread(target=lambda: lines.put(stream.readline()), daemon=True).start()
+    try:
+        return lines.get(timeout=timeout)
+    except queue.Empty:
+        pytest.fail(f"Mock server did not start in {timeout} seconds")
 
 
 @pytest.fixture
@@ -26,9 +37,7 @@ def upstreams():
                 text=True,
             )
             processes.append(process)
-            ready, _, _ = select.select([process.stdout], [], [], 5)
-            assert ready, "Mock server did not start"
-            line = process.stdout.readline()
+            line = first_line(process.stdout, timeout=5)
             assert line, "Mock server exited before listening"
             port = json.loads(line)["port"]
             urls[name] = f"http://127.0.0.1:{port}"
