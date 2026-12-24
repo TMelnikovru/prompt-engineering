@@ -29,12 +29,14 @@
 
 - [x] Ветка `andrey`, влита `origin/yaroslav`, копия поднята в корень
 - [ ] Аудит: безопасность, корректность бэкенда, фронтенд, качество живых данных
-- [ ] Тесты не зависят от сегодняшней даты и проходят на Windows
-- [ ] Безопасность: доступ к личным данным, заголовки, лимиты запросов
-- [ ] План дня: часы учёбы, пары, перерывы, правки студента, свои задания
-- [ ] Оценки: формула, накопленная, сколько нужно на экзамене
-- [ ] Календарь: подписка `.ics` на сроки
-- [ ] Свои задания и быстрый ввод
+- [x] Тесты не зависят от сегодняшней даты и проходят на Windows
+- [x] Безопасность, сервер: вход владельца, CSP, лимиты (`tests/test_security.py`)
+- [ ] Безопасность, интерфейс: вход владельца, скрыть личное от гостей
+- [x] План дня, сервер: часы учёбы, пары, перерывы, правки (`POST /api/v1/plan`)
+- [ ] План дня, интерфейс: вызывать `/plan`, настройки часов, показать `at_risk_task_ids`
+- [ ] Оценки: расчёт готов (`grades-math.js`), нужны экран и формулы с вики
+- [ ] Календарь: `GET /api/v1/calendar.ics` готов, нужны тесты и кнопка подписки
+- [ ] Свои задания: разбор строки готов (`quick-add.js`), нужны форма и хранение
 - [ ] Поиск по всему (Ctrl+K)
 - [ ] Установка на телефон (PWA), работа без сети, напоминания
 - [ ] Дизайн: первый вход, пустые состояния, мобильная версия, доступность
@@ -50,21 +52,15 @@
 **Аудит** запущен как Workflow `vasya-audit` (run `wf_559ac88c-45b`): security, backend,
 frontend, live-data. Результат — в уведомлении о завершении и в `journal.jsonl`.
 
-**Готовые модули, ещё не подключены к приложению:**
+**Сделано на сервере:** `app/clock.py`, `app/security.py`, `app/api/owner.py`,
+`app/api/planning.py`, `app/services/calendar_export.py`, новый `planner.py`. Настройки
+`HSE_OWNER_TOKEN` и `HSE_LOCAL_OWNER` ещё не описаны в `.env.example`, README и compose;
+скрипты `start-local.ps1` и `install-autostart.ps1` должны включать `HSE_LOCAL_OWNER=true`.
 
-- `app/clock.py` — `clock.now(zone)`; заменить `datetime.now(...)` в `app/`, в тестах
-  подменять, чтобы даты 10.12.2026 не «протухали».
-- `app/security.py` — `is_owner(request)`, `issue_owner_cookie`, `RateLimiter`,
-  `allow_request`, `SecurityMiddleware` (CSP с nonce из `request.state.csp_nonce`).
-  Нужны настройки `owner_token` (`HSE_OWNER_TOKEN`) и `local_owner` (`HSE_LOCAL_OWNER`),
-  `app.state.rate_limiter = RateLimiter()`, nonce для встроенных `<script>`/`<style>`.
-- `app/services/calendar_export.py` — `tasks_to_ics(tasks, name=, now=)`; маршрут
-  `GET /api/v1/calendar.ics?wiki_source_id=…` только с публичными источниками.
-- `docs/plans/planner-draft.py.txt` — новый `app/services/planner.py`:
-  `build_plan(tasks, now, PlanPreferences)`. Нужны поле `at_risk_task_ids` в `DayPlan`,
-  правка хвоста после куска 90 мин (не оставлять остаток короче 20 мин), обновлённые
-  `tests/test_planner.py`, вызовы в `routes.py`, `telegram_bot.py`, `fake_data.py`.
-- `frontend/static/js/grades-math.js`, `quick-add.js` — чистая логика, тесты есть.
+**Дальше по порядку:** результаты аудита → интерфейс (план, свои задания, оценки, владелец,
+календарь) → дизайн и мобильная версия → PWA и поиск → проверка в браузере → документация.
+Перед работой с HTML/CSS/JS загрузить скиллы `modern-web-guidance`, `frontend-design`,
+`dataviz` (для графика нагрузки), тексты прогнать через `stop-slop`.
 
 **Решения по функциям:**
 
