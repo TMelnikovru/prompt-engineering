@@ -40,3 +40,42 @@
 - [ ] Дизайн: первый вход, пустые состояния, мобильная версия, доступность
 - [ ] Проверка четырьмя «новыми пользователями» в браузере
 - [ ] README, AGENTS.md, docs, OpenAPI; CI зелёный
+
+## Подробности для продолжения
+
+**Пользователь просил:** не отвлекать вопросами; коммиты от его имени (git user уже он);
+в конце — очень краткий отчёт с важными деталями; если понадобится что-то скачивать
+(скиллы, плагины), сначала рассказать. Продукт могут продавать: важны удобство и доверие.
+
+**Аудит** запущен как Workflow `vasya-audit` (run `wf_559ac88c-45b`): security, backend,
+frontend, live-data. Результат — в уведомлении о завершении и в `journal.jsonl`.
+
+**Готовые модули, ещё не подключены к приложению:**
+
+- `app/clock.py` — `clock.now(zone)`; заменить `datetime.now(...)` в `app/`, в тестах
+  подменять, чтобы даты 10.12.2026 не «протухали».
+- `app/security.py` — `is_owner(request)`, `issue_owner_cookie`, `RateLimiter`,
+  `allow_request`, `SecurityMiddleware` (CSP с nonce из `request.state.csp_nonce`).
+  Нужны настройки `owner_token` (`HSE_OWNER_TOKEN`) и `local_owner` (`HSE_LOCAL_OWNER`),
+  `app.state.rate_limiter = RateLimiter()`, nonce для встроенных `<script>`/`<style>`.
+- `app/services/calendar_export.py` — `tasks_to_ics(tasks, name=, now=)`; маршрут
+  `GET /api/v1/calendar.ics?wiki_source_id=…` только с публичными источниками.
+- `docs/plans/planner-draft.py.txt` — новый `app/services/planner.py`:
+  `build_plan(tasks, now, PlanPreferences)`. Нужны поле `at_risk_task_ids` в `DayPlan`,
+  правка хвоста после куска 90 мин (не оставлять остаток короче 20 мин), обновлённые
+  `tests/test_planner.py`, вызовы в `routes.py`, `telegram_bot.py`, `fake_data.py`.
+- `frontend/static/js/grades-math.js`, `quick-add.js` — чистая логика, тесты есть.
+
+**Решения по функциям:**
+
+- `POST /api/v1/plan` без состояния: задания (включая свои и правки студента), часы учёбы,
+  пары сегодня → `DayPlan`. Фронтенд вызывает его после dashboard; свои задания, правки,
+  часы и оценки остаются в браузере.
+- Личные источники (Classroom, SmartLMS, watcher, почта) попадают в dashboard и статусы
+  только при `is_owner`; изменяющие методы watcher и classroom требуют владельца.
+- «Оценки»: формула вставляется студентом или приходит с вики вместе с цитатой;
+  пустая оценка — «ещё нет», а не ноль; «сколько нужно» для 4, 6 и 8.
+- Студент не должен видеть `HSE_*`, `.env` и команды Python: это только для владельца.
+- Демо остаётся: `HSE_FAKE_DATA_ENABLED=true` по умолчанию, на входе кнопка «Посмотреть демо».
+- Мобильное меню: 4 главных раздела и «Ещё» вместо 12 пунктов.
+- Локальный запуск для проверки: `.claude/launch.json`, конфигурация `vasya`, порт 8010.
