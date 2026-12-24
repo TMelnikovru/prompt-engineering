@@ -23,7 +23,7 @@ from app.services.dsba import dsba_materials, dsba_tasks, task_sort_key
 from app.services.fake_data import get_fake_dashboard
 from app.services.google_classroom import apply_classroom_to_dashboard
 from app.services.library import list_sources
-from app.services.planner import build_plan
+from app.services.planner import PlanPreferences, build_plan
 from app.services.recommendations import telegram_curriculum_tasks
 from app.services.telegram_watcher import apply_watcher_to_dashboard
 from app.services.wiki_study import build_wiki_study_curriculum, wiki_study_snapshot
@@ -204,7 +204,11 @@ async def dashboard(
 
         if result.tasks:
             done = {item for item in completed.split(",") if item}
-            result.tasks, result.plan = build_plan(result.tasks, now, available_minutes, done)
+            result.tasks, result.plan = build_plan(
+                result.tasks,
+                now,
+                PlanPreferences(available_minutes=available_minutes, completed=done),
+            )
 
         if total or result.tasks or result.materials or connected_any:
             result.meta.mode = "live"

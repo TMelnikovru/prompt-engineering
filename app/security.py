@@ -124,9 +124,7 @@ class SecurityMiddleware:
                 headers.setdefault("X-Content-Type-Options", "nosniff")
                 headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
                 headers.setdefault("X-Frame-Options", "DENY")
-                headers.setdefault(
-                    "Permissions-Policy", "camera=(), geolocation=(), microphone=()"
-                )
+                headers.setdefault("Permissions-Policy", "camera=(), geolocation=(), microphone=()")
                 # Swagger UI на /docs загружает скрипты с CDN, политика сайта ему не подходит.
                 if path not in {"/docs", "/redoc"}:
                     headers.setdefault("Content-Security-Policy", content_security_policy(nonce))

@@ -6,14 +6,13 @@ from zoneinfo import ZoneInfo
 from app.api.schemas import (
     Dashboard,
     DashboardMeta,
-    DayPlan,
     Evidence,
     Material,
-    PlanBlock,
     Source,
     Task,
 )
 from app.config import Settings
+from app.services.planner import PlanPreferences, build_plan
 
 FAKE_MATERIALS = {
     "statistics": (
@@ -177,44 +176,7 @@ def get_fake_dashboard(
         if task.id in (completed or set()):
             task.status = "done"
 
-    # Round up to the next five-minute slot; never schedule work into tomorrow.
-    cursor = now.replace(second=0, microsecond=0) + timedelta(minutes=5 - now.minute % 5)
-    midnight = datetime.combine(today + timedelta(days=1), time(), tzinfo=now.tzinfo)
-    remaining = min(available_minutes, max(0, int((midnight - cursor).total_seconds() // 60)))
-    blocks = []
-    unscheduled = []
-    reasons = {
-        "report": "Срок уже прошёл: сначала закрой короткую просроченную работу.",
-        "statistics": "Срок сегодня вечером; оставь время проверить решение.",
-        "graphs": "Срок перенесён на завтра; подготовку можно начать сегодня.",
-        "project": "Начни проект заранее, чтобы согласовать работу с командой.",
-        "reading": "Дополнительное чтение без указанного срока.",
-        "questions": "Уточни условия, прежде чем планировать защиту.",
-    }
-    for task in tasks:
-        if task.status == "done":
-            continue
-        minutes = task.estimated_minutes
-        if minutes <= remaining:
-            blocks.append(
-                PlanBlock(
-                    task_id=task.id,
-                    starts_at=cursor,
-                    minutes=minutes,
-                    reason=reasons[task.id.removeprefix(prefix)],
-                )
-            )
-            cursor += timedelta(minutes=minutes)
-            remaining -= minutes
-        else:
-            unscheduled.append(task.id)
-    note = "Пример плана рассчитан по фейк-данным. Приоритеты и длительность можно изменить."
-    if unscheduled:
-        note += " Все задания не помещаются в доступное время; оставшиеся показаны отдельно."
-    if cursor.date() != today or available_minutes > max(
-        0, int((midnight - now).total_seconds() // 60)
-    ):
-        note += " Время ограничено концом сегодняшнего дня."
+    tasks, plan = build_plan(tasks, now, PlanPreferences(available_minutes=available_minutes))
     return Dashboard(
         meta=DashboardMeta(
             mode="demo",
@@ -234,13 +196,7 @@ def get_fake_dashboard(
             )
         ],
         tasks=tasks,
-        plan=DayPlan(
-            date=today,
-            available_minutes=available_minutes,
-            blocks=blocks,
-            unscheduled_task_ids=unscheduled,
-            note=note,
-        ),
+        plan=plan,
         materials=[
             Material(
                 id="fake-" + slug,

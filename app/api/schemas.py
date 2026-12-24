@@ -76,6 +76,10 @@ class DayPlan(BaseModel):
     available_minutes: int = Field(ge=0)
     blocks: list[PlanBlock] = Field(default_factory=list)
     unscheduled_task_ids: list[str] = Field(default_factory=list)
+    at_risk_task_ids: list[str] = Field(
+        default_factory=list,
+        description="Сдать нужно сегодня, но до срока всё задание в свободное время не помещается.",
+    )
     note: str
 
 

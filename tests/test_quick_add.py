@@ -5,9 +5,7 @@ from pathlib import Path
 
 import pytest
 
-MODULE = (
-    Path(__file__).resolve().parent.parent / "frontend/static/js/quick-add.js"
-).as_uri()
+MODULE = (Path(__file__).resolve().parent.parent / "frontend/static/js/quick-add.js").as_uri()
 TODAY = "2026-12-25"  # пятница
 
 CASES = {

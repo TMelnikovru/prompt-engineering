@@ -56,7 +56,7 @@ def test_fake_plan_uses_budget_completion_and_day_boundary():
         assert (
             block.starts_at + timedelta(minutes=block.minutes)
         ).date() <= now.date() + timedelta(days=1)
-    assert sum(b.minutes for b in late.plan.blocks) <= 20
+    assert sum(b.minutes for b in late.plan.blocks) <= 25  # ровно столько до полуночи
 
 
 def test_fake_options_are_validated_and_do_not_enable_implicit_fake_data():

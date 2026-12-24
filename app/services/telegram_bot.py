@@ -20,7 +20,7 @@ from app.db.session import Database
 from app.services.dsba import dsba_tasks, task_sort_key
 from app.services.ingestion import store_page
 from app.services.personal_sync import Batch, sync_personal_source
-from app.services.planner import build_plan
+from app.services.planner import PlanPreferences, build_plan
 
 BOT_SOURCE = "telegram_bot"
 
@@ -108,12 +108,16 @@ def due_moment(task: Task, zone: ZoneInfo) -> datetime | None:
 def due_text(task: Task, zone: ZoneInfo) -> str:
     if task.due_at is not None:
         return task.due_at.astimezone(zone).strftime("%d.%m %H:%M")
+    if task.due_date is None:
+        return "не указан"
     return task.due_date.strftime("%d.%m") + " (время не указано)"
 
 
 async def plan_message(database: Database, settings: Settings, now: datetime) -> str:
     tasks, plan = build_plan(
-        await owner_tasks(database, settings), now, settings.telegram_plan_minutes, set()
+        await owner_tasks(database, settings),
+        now,
+        PlanPreferences(available_minutes=settings.telegram_plan_minutes),
     )
     by_id = {task.id: task for task in tasks}
     zone = ZoneInfo(settings.timezone)
