@@ -1,13 +1,14 @@
 """Общая запись пакета личного источника (почта, SmartLMS) в схему документов и запусков."""
 
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC
 from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
 
+from app import clock
 from app.connectors.base import DocumentRecord
 from app.db.models import IngestionRun, IngestionSource, SourceDocument
 from app.db.session import Database
@@ -52,7 +53,7 @@ async def sync_personal_source(
             await session.execute(
                 update(IngestionRun)
                 .where(IngestionRun.source_id == source_id, IngestionRun.status == "running")
-                .values(status="interrupted", finished_at=datetime.now(UTC))
+                .values(status="interrupted", finished_at=clock.now(UTC))
             )
             session.add(IngestionRun(id=run_id, source_id=source_id, status="running", scope=scope))
 
@@ -80,13 +81,13 @@ async def sync_personal_source(
             async with database.session() as session, session.begin():
                 run = await session.get(IngestionRun, run_id)
                 run.status = "interrupted"
-                run.finished_at = datetime.now(UTC)
+                run.finished_at = clock.now(UTC)
             raise
 
         errors = batch.errors
         # Пустой ответ без ошибок — успешная синхронизация, а не сбой.
         status = "success" if not errors else "partial" if batch.records else "failed"
-        finished_at = datetime.now(UTC)
+        finished_at = clock.now(UTC)
         async with database.session() as session, session.begin():
             run = await session.get(IngestionRun, run_id)
             run.status, run.finished_at = status, finished_at

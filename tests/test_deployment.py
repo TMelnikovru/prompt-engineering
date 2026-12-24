@@ -8,7 +8,10 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="Deployment requires Bash")
+@pytest.mark.skipif(
+    os.name == "nt" or shutil.which("bash") is None,
+    reason="Скрипты развёртывания рассчитаны на Linux",
+)
 def test_preview_cron_preserves_production_and_does_not_duplicate_itself(tmp_path):
     commands = tmp_path / "bin"
     commands.mkdir()

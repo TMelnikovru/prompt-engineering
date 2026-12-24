@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app import clock
 from app.api.schemas import Dashboard, Evidence, Source, Task
 from app.config import Settings
 from app.services.dsba import task_sort_key
@@ -220,7 +221,7 @@ async def exchange_code_for_tokens(
         refresh_token=refresh_token,
         expires_at=time.time() + max(60, expires_in - 60),
         scope=str(body.get("scope") or ""),
-        connected_at=datetime.now(UTC),
+        connected_at=clock.now(UTC),
     )
     save_classroom_tokens(settings, tokens)
     return tokens
@@ -363,7 +364,7 @@ async def sync_google_classroom(settings: Settings) -> dict[str, Any]:
     """Синхронизирует активные курсы, задания и статусы сдачи из Google Classroom API."""
     async with _SYNC_LOCK:
         zone = ZoneInfo(settings.timezone)
-        now = datetime.now(UTC)
+        now = clock.now(UTC)
         cache = load_classroom_cache(settings)
         base = settings.google_classroom_api_url.rstrip("/")
 

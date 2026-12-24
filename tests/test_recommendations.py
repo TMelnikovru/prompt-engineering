@@ -263,7 +263,8 @@ def test_scoring_prioritizes_interests_and_soon_events():
     assert "Математика" in math_ranked[0].topics
 
 
-def test_recommendations_api_validates_channels_and_serves_live_posts(monkeypatch):
+def test_recommendations_api_validates_channels_and_serves_live_posts(monkeypatch, freeze_clock):
+    freeze_clock(NOW)
     clear_live_cache()
     settings = Settings(
         _env_file=None,

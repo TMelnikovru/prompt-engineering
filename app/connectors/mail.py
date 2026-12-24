@@ -19,6 +19,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app import clock
 from app.config import Settings
 from app.connectors.base import DocumentRecord
 from app.connectors.wiki import clean_html
@@ -214,7 +215,7 @@ class MailConnector:
 
     def collect_sync(self) -> MailBatch:
         s = self.settings
-        fetched_at = datetime.now(UTC)
+        fetched_at = clock.now(UTC)
         since = _imap_date(fetched_at - timedelta(days=s.mail_lookback_days))
         batch = MailBatch(
             scope={

@@ -21,6 +21,7 @@ import httpx
 from bs4 import BeautifulSoup, Tag
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app import clock
 from app.config import Settings
 from app.connectors.base import DocumentRecord
 
@@ -239,7 +240,7 @@ def _parse_academic_years(academic_year: str) -> tuple[int, int]:
         if end < start:
             end += 100
         return start, end
-    now = datetime.now(UTC)
+    now = clock.now(UTC)
     start = now.year if now.month >= 8 else now.year - 1
     return start, start + 1
 
@@ -957,7 +958,7 @@ class WikiStudyConnector:
         year = self.validate(selection, catalog)
         target_ids = selection.subjects if selection.subjects else list(year.subjects)
         zone = ZoneInfo(self.settings.timezone)
-        fetched_at = datetime.now(UTC)
+        fetched_at = clock.now(UTC)
         sem = asyncio.Semaphore(5)
 
         async def fetch_one(sid: str):

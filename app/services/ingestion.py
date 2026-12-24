@@ -1,13 +1,14 @@
 import hashlib
 from collections import deque
 from contextlib import asynccontextmanager, suppress
-from datetime import UTC, datetime
+from datetime import UTC
 from uuid import uuid4
 
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
+from app import clock
 from app.config import Settings
 from app.connectors.base import DocumentRecord, SourceRecord
 from app.connectors.wiki import WikiBatch, WikiConnector, WikiError
@@ -156,7 +157,7 @@ async def sync_wiki(database: Database, settings: Settings, batch: WikiBatch | N
             await session.execute(
                 update(IngestionRun)
                 .where(IngestionRun.source_id == "wiki", IngestionRun.status == "running")
-                .values(status="interrupted", finished_at=datetime.now(UTC))
+                .values(status="interrupted", finished_at=clock.now(UTC))
             )
             session.add(IngestionRun(id=run_id, source_id="wiki", status="running", scope=scope))
 
@@ -201,13 +202,13 @@ async def sync_wiki(database: Database, settings: Settings, batch: WikiBatch | N
             async with database.session() as session, session.begin():
                 run = await session.get(IngestionRun, run_id)
                 run.status = "interrupted"
-                run.finished_at = datetime.now(UTC)
+                run.finished_at = clock.now(UTC)
             raise
 
         status = ("partial" if visited_ids else "failed") if errors else "success"
         if not visited_ids:
             status = "failed"
-        finished_at = datetime.now(UTC)
+        finished_at = clock.now(UTC)
         async with database.session() as session, session.begin():
             run = await session.get(IngestionRun, run_id)
             run.status, run.finished_at = status, finished_at

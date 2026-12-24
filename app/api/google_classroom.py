@@ -7,7 +7,9 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import RedirectResponse
 
 from app.api.ingestion import error
+from app.api.owner import owner_required
 from app.api.schemas import ApiError
+from app.security import is_owner
 from app.services.google_classroom import (
     ClassroomError,
     build_authorization_url,
@@ -26,7 +28,9 @@ router = APIRouter(prefix="/api/v1/integrations/classroom", tags=["Google Classr
     "/status",
     summary="Состояние подключения Google Classroom OAuth",
 )
-def status(request: Request) -> dict[str, Any]:
+def status(request: Request) -> Any:
+    if denied := owner_required(request):
+        return denied
     return get_classroom_status(request.app.state.settings, str(request.base_url))
 
 
@@ -36,6 +40,8 @@ def status(request: Request) -> dict[str, Any]:
     responses={503: {"model": ApiError}},
 )
 def auth_start(request: Request) -> Any:
+    if denied := owner_required(request):
+        return denied
     settings = request.app.state.settings
     redirect_uri = resolve_redirect_uri(settings, str(request.base_url))
     try:
@@ -58,7 +64,7 @@ async def auth_callback(
     if oauth_error:
         qs = urlencode({"classroom": "denied"})
         return RedirectResponse(url=f"/?{qs}#today", status_code=302)
-    if not code or not verify_oauth_state(state):
+    if not is_owner(request) or not code or not verify_oauth_state(state):
         qs = urlencode({"classroom": "invalid_state"})
         return RedirectResponse(url=f"/?{qs}#today", status_code=302)
 
@@ -79,6 +85,8 @@ async def auth_callback(
     responses={502: {"model": ApiError}, 503: {"model": ApiError}},
 )
 async def sync(request: Request) -> Any:
+    if denied := owner_required(request):
+        return denied
     try:
         return await sync_google_classroom(request.app.state.settings)
     except ClassroomError as exc:
@@ -91,6 +99,8 @@ async def sync(request: Request) -> Any:
     "/disconnect",
     summary="Отключить Google Classroom и удалить локальный токен",
 )
-def disconnect(request: Request) -> dict[str, Any]:
+def disconnect(request: Request) -> Any:
+    if denied := owner_required(request):
+        return denied
     disconnect_classroom(request.app.state.settings)
     return get_classroom_status(request.app.state.settings, str(request.base_url))

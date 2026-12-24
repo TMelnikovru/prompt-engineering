@@ -1,6 +1,7 @@
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from app import clock
 from app.api.schemas import (
     Dashboard,
     DashboardMeta,
@@ -16,7 +17,7 @@ from app.services.source_catalog import SOURCE_CATALOG
 
 
 def get_dashboard(settings: Settings, scenario: PreviewScenario) -> Dashboard:
-    now = datetime.now(ZoneInfo(settings.timezone))
+    now = clock.now(ZoneInfo(settings.timezone))
     today = now.date()
     sources = [
         Source(id=key, name=name, description=description, status="not_connected")

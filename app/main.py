@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager, suppress
 from hashlib import sha256
 from pathlib import Path
@@ -12,18 +13,22 @@ from app import __version__
 from app.api.dsba import router as dsba_router
 from app.api.google_classroom import router as google_classroom_router
 from app.api.ingestion import router as ingestion_router
+from app.api.owner import router as owner_router
+from app.api.planning import router as planning_router
 from app.api.recommendations import router as recommendations_router
 from app.api.routes import router
 from app.api.telegram_watcher import router as telegram_watcher_router
 from app.api.wiki_study import router as wiki_study_router
 from app.config import Settings
 from app.db.session import Database
+from app.security import RateLimiter, SecurityMiddleware
 from app.services.fake_data import FAKE_MATERIALS
 from app.services.google_classroom import load_classroom_tokens, sync_google_classroom
 from app.services.recommendations import fetch_live_public_posts, load_persisted_telegram_cache
 from app.services.telegram_watcher import scan_telegram_watcher
 from app.services.wiki_study import load_persisted_profiles, refresh_persisted_wiki_profiles
 
+logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -45,7 +50,8 @@ async def _local_auto_refresh_loop(database: Database | None, settings: Settings
         except asyncio.CancelledError:
             raise
         except Exception:
-            pass
+            # Сбой одного прохода не останавливает фоновые обновления, но должен быть виден.
+            logger.exception("Фоновое обновление не выполнено")
         await asyncio.sleep(settings.local_refresh_interval_seconds)
 
 
@@ -68,7 +74,8 @@ async def _telegram_watcher_loop(database: Database | None, settings: Settings) 
         except asyncio.CancelledError:
             raise
         except Exception:
-            pass
+            # Сбой одного прохода не останавливает фоновые обновления, но должен быть виден.
+            logger.exception("Фоновое обновление не выполнено")
         await asyncio.sleep(settings.telegram_watcher_interval_seconds)
 
 
@@ -113,12 +120,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "библиотека PostgreSQL и сохранённые результаты ИИ-обработки. "
             "Записи Telegram и ИИ-сводки требуют X-Ingestion-Token. "
             "Готовность живых подключений зависит от настройки и последней синхронизации. "
-            "Персональные задания, план и напоминания ещё не формируются из вики и Telegram."
+            "Личные источники владельца сервера закрыты для гостей и требуют входа владельца."
         ),
     )
     application.state.settings = resolved_settings
     application.state.database = None
+    application.state.rate_limiter = RateLimiter()
+    application.add_middleware(SecurityMiddleware)
     application.include_router(router)
+    application.include_router(planning_router)
+    application.include_router(owner_router)
     application.include_router(dsba_router)
     application.include_router(google_classroom_router)
     application.include_router(wiki_study_router)
@@ -144,7 +155,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return templates.TemplateResponse(
             request=request,
             name="fake-material.html",
-            context={"title": title, "course": course, "text": text},
+            context={
+                "title": title,
+                "course": course,
+                "text": text,
+                "nonce": request.state.csp_nonce,
+            },
         )
 
     @application.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -155,6 +171,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             context={
                 "demo_mode": resolved_settings.demo_mode,
                 "fake_enabled": resolved_settings.fake_data_enabled,
+                "nonce": request.state.csp_nonce,
             },
         )
         response.headers["Cache-Control"] = "no-cache"

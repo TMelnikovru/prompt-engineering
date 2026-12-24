@@ -4,12 +4,13 @@ import argparse
 import asyncio
 import json
 import sys
-from datetime import UTC, datetime
+from datetime import UTC
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from app import clock
 from app.config import Settings
 from app.connectors.wiki import WikiBatch
 from app.db.models import AiArtifact, DocumentVersion, IngestionSource, SourceDocument
@@ -97,7 +98,7 @@ def stage_error(exc: Exception) -> dict:
 
 async def worker_cycle(database: Database, settings: Settings, args) -> dict:
     """Each stage can recover independently; pending AI work lives in PostgreSQL."""
-    result = {"event": "wiki_cycle", "started_at": datetime.now(UTC).isoformat()}
+    result = {"event": "wiki_cycle", "started_at": clock.now(UTC).isoformat()}
     try:
         result["sync"] = await sync_wiki(database, settings)
     except (SyncBusy, SQLAlchemyError) as exc:
@@ -145,7 +146,7 @@ async def run_worker(database: Database, settings: Settings, args):
 
 
 async def telegram_cycle(database: Database, settings: Settings, args) -> dict:
-    result = {"event": "telegram_cycle", "started_at": datetime.now(UTC).isoformat()}
+    result = {"event": "telegram_cycle", "started_at": clock.now(UTC).isoformat()}
     try:
         result["sync"] = await sync_telegram(database, settings)
     except (SyncBusy, SQLAlchemyError) as exc:

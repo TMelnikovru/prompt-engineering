@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from app import clock
 from app.config import Settings
 from app.connectors.base import DocumentRecord
 from app.connectors.smartlms import SmartLmsError
@@ -155,7 +156,7 @@ async def fetch_calendar(
     if "BEGIN:VCALENDAR" not in body:
         # Неверный или отозванный ключ: Moodle отвечает HTML-страницей ошибки.
         raise SmartLmsError("smartlms_calendar_invalid")
-    now = now or datetime.now(UTC)
+    now = now or clock.now(UTC)
     zone = ZoneInfo(settings.timezone)
     oldest = (now - timedelta(days=settings.smartlms_lookback_days)).astimezone(zone)
     records = []

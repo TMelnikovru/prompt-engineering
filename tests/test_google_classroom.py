@@ -74,7 +74,8 @@ def test_coursework_to_task_maps_turned_in_to_done():
     assert done_task.status == "done"
 
 
-def test_classroom_http_status_auth_and_dashboard_merge(tmp_path):
+def test_classroom_http_status_auth_and_dashboard_merge(tmp_path, freeze_clock, owner_client):
+    freeze_clock(datetime(2026, 12, 10, 12, 0, tzinfo=UTC))
     settings = _settings(tmp_path)
     with TestClient(create_app(settings)) as api:
         st = api.get("/api/v1/integrations/classroom/status")

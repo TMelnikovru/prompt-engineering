@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 from collections import deque
-from datetime import UTC, datetime
+from datetime import UTC
 from typing import Any
 from urllib.parse import unquote, urlencode, urljoin, urlsplit
 
@@ -11,6 +11,7 @@ import httpx
 from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
 
+from app import clock
 from app.config import Settings
 from app.connectors.base import DocumentRecord, SourceRecord
 
@@ -191,7 +192,7 @@ class WikiConnector:
                     ).encode()
                 ).hexdigest(),
                 url=base + "index.php?" + urlencode({"curid": page_id}),
-                fetched_at=datetime.now(UTC),
+                fetched_at=clock.now(UTC),
                 content_type="text/html",
                 linked_titles=ordered,
                 links=links[:2000],

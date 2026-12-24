@@ -10,6 +10,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from app import clock
 from app.config import Settings
 from app.connectors.base import DocumentRecord
 
@@ -225,7 +226,7 @@ def normalize_record(
         raw_content=json.dumps(evidence, ensure_ascii=False, sort_keys=True),
         url=url,
         published_at=publication(raw.get("created_at")),
-        fetched_at=datetime.now(UTC),
+        fetched_at=clock.now(UTC),
         content_type="application/json",
         revision_key=digest,
         content_hash=digest,

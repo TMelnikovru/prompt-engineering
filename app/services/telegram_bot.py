@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from sqlalchemy.dialects.postgresql import insert
 
+from app import clock
 from app.api.schemas import Task
 from app.config import Settings
 from app.connectors.telegram_bot import BotApi, message_record
@@ -80,7 +81,7 @@ async def save_state(
         source.config = dict(state)
         source.last_error = error
         if synced:
-            source.last_synced_at = datetime.now(UTC)
+            source.last_synced_at = clock.now(UTC)
 
 
 def is_owner(message: dict, settings: Settings) -> bool:
@@ -201,10 +202,10 @@ async def process_updates(
                     "/events — ближайшие лекции и курсы из каналов ФКН.",
                 )
             elif text.startswith("/plan"):
-                now = datetime.now(ZoneInfo(settings.timezone))
+                now = clock.now(ZoneInfo(settings.timezone))
                 await api.send_message(chat_id, await plan_message(database, settings, now))
             elif text.startswith(("/events", "/courses", "/lectures")):
-                now = datetime.now(ZoneInfo(settings.timezone))
+                now = clock.now(ZoneInfo(settings.timezone))
                 await api.send_message(chat_id, await events_message(database, settings, now))
             else:
                 await api.send_message(
@@ -250,7 +251,7 @@ async def send_reminders(database: Database, settings: Settings, api: BotApi) ->
     if not chat_id:
         return {"skipped": "owner_not_started"}
     zone = ZoneInfo(settings.timezone)
-    now = datetime.now(zone)
+    now = clock.now(zone)
     sent = dict(state.get("sent_reminders", {}))
     due = reminders_due(
         await owner_tasks(database, settings), now, settings.telegram_reminder_hours, sent, zone

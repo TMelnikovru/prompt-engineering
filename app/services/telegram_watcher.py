@@ -22,6 +22,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from telethon import errors
 
+from app import clock
 from app.api.schemas import Dashboard, Evidence, Material, Source, Task
 from app.config import Settings
 from app.connectors.telegram import (
@@ -1240,7 +1241,7 @@ async def scan_telegram_watcher(
 
     async with _WATCHER_LOCK:
         state = load_watcher_state(settings)
-        now = datetime.now(ZoneInfo(settings.timezone))
+        now = clock.now(ZoneInfo(settings.timezone))
         existing_tasks = await _load_existing_tasks(database, wiki_source_id)
 
         try:
@@ -1312,7 +1313,7 @@ async def analyze_sample_messages(
     """Прогоняет тестовые/вставленные сообщения через тот же конвейер агента и применяет находки."""
     async with _WATCHER_LOCK:
         state = load_watcher_state(settings)
-        now = datetime.now(ZoneInfo(settings.timezone))
+        now = clock.now(ZoneInfo(settings.timezone))
         existing_tasks = await _load_existing_tasks(database, wiki_source_id)
 
         normalized: list[WatchedMessage] = []

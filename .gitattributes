@@ -1,0 +1,5 @@
+# Текст в репозитории хранится с LF на любой системе.
+* text=auto eol=lf
+*.woff2 binary
+*.png binary
+*.cmd text eol=crlf

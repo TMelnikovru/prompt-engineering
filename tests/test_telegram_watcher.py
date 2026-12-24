@@ -258,7 +258,8 @@ def test_reconcile_applies_new_task_postponement_and_dismiss_reverts(tmp_path):
     assert dm_reverted.watcher_item_id is None
 
 
-def test_watcher_http_test_analyze_dismiss_and_restore(tmp_path):
+def test_watcher_http_test_analyze_dismiss_and_restore(tmp_path, freeze_clock, owner_client):
+    freeze_clock(datetime(2026, 12, 10, 12, 0, tzinfo=UTC))
     settings = _settings(tmp_path)
     with TestClient(create_app(settings)) as api:
         status_resp = api.get("/api/v1/telegram/watcher/status")

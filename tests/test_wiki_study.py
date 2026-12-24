@@ -187,7 +187,8 @@ def test_parse_wiki_deadline_preserves_date_only_precision():
     assert parse_wiki_deadline("XX.XX.2026 23:59", "2026/2027", MSK) == (None, None, None)
 
 
-def test_login_and_dashboard_work_without_database_using_wiki_fkn(monkeypatch):
+def test_login_and_dashboard_work_without_database_using_wiki_fkn(monkeypatch, freeze_clock):
+    freeze_clock(NOW)
     clear_wiki_study_cache()
     pages = {
         "Wiki ФКН": CATALOG_HTML,
@@ -291,7 +292,8 @@ def test_program_without_deadlines_gets_daily_study_curriculum(monkeypatch):
         assert dash["tasks"][0]["title"] == "Разобрать материалы курса"
 
 
-def test_local_persistence_survives_restart_without_database(monkeypatch, tmp_path):
+def test_local_persistence_survives_restart_without_database(monkeypatch, tmp_path, freeze_clock):
+    freeze_clock(NOW)
     from app.services.wiki_study import load_persisted_profiles
 
     clear_wiki_study_cache()

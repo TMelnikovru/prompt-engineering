@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "HSE Study Agent",
-    "description": "Контракт для разработки сайта учебного агента. Вики ФКН, DSBA Online по выбранной группе, сводки Telegram, библиотека PostgreSQL и сохранённые результаты ИИ-обработки. Записи Telegram и ИИ-сводки требуют X-Ingestion-Token. Готовность живых подключений зависит от настройки и последней синхронизации. Персональные задания, план и напоминания ещё не формируются из вики и Telegram.",
+    "description": "Контракт для разработки сайта учебного агента. Вики ФКН, DSBA Online по выбранной группе, сводки Telegram, библиотека PostgreSQL и сохранённые результаты ИИ-обработки. Записи Telegram и ИИ-сводки требуют X-Ingestion-Token. Готовность живых подключений зависит от настройки и последней синхронизации. Личные источники владельца сервера закрыты для гостей и требуют входа владельца.",
     "version": "0.1.0"
   },
   "paths": {
@@ -245,6 +245,217 @@
         }
       }
     },
+    "/api/v1/plan": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "summary": "План дня с учётом часов учёбы, пар и правок студента",
+        "description": "Ничего не сохраняет. Принимает незавершённые задания, включая добавленные студентом, и возвращает план на сегодня в часовом поясе сервера.",
+        "operationId": "plan_api_v1_plan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayPlan"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calendar.ics": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "summary": "Подписка на сроки для Google, Apple и Яндекс Календаря",
+        "description": "Лента iCalendar по публичному учебному профилю. Личные источники, свои задания и отметки «Готово» в неё не входят: ссылка открывается без входа.",
+        "operationId": "calendar_api_v1_calendar_ics_get",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(wiki|dsba):[0-9a-f]{32}$",
+              "title": "Source Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/calendar": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/owner/session": {
+      "get": {
+        "tags": [
+          "Владелец"
+        ],
+        "summary": "Открыты ли личные источники",
+        "operationId": "session_api_v1_owner_session_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerState"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Владелец"
+        ],
+        "summary": "Войти по ключу владельца",
+        "operationId": "login_api_v1_owner_session_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerLogin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Владелец"
+        ],
+        "summary": "Закрыть личные источники",
+        "operationId": "logout_api_v1_owner_session_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerState"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/integrations/dsba/catalog": {
       "get": {
         "tags": [
@@ -390,8 +601,6 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
                   "title": "Response Status Api V1 Integrations Classroom Status Get"
                 }
               }
@@ -564,8 +773,6 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
                   "title": "Response Disconnect Api V1 Integrations Classroom Disconnect Post"
                 }
               }
@@ -647,6 +854,16 @@
           },
           "409": {
             "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
             "content": {
               "application/json": {
                 "schema": {
@@ -1643,8 +1860,6 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
                   "title": "Response Status Api V1 Telegram Watcher Status Get"
                 }
               }
@@ -1924,6 +2139,27 @@
         ],
         "title": "ApiErrorDetail"
       },
+      "BusyInterval": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "time",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "time",
+            "title": "End"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "BusyInterval"
+      },
       "ChannelStatus": {
         "properties": {
           "channel": {
@@ -2082,6 +2318,14 @@
             },
             "type": "array",
             "title": "Unscheduled Task Ids"
+          },
+          "at_risk_task_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "At Risk Task Ids",
+            "description": "Сдать нужно сегодня, но до срока всё задание в свободное время не помещается."
           },
           "note": {
             "type": "string",
@@ -2606,6 +2850,42 @@
         ],
         "title": "Material"
       },
+      "OwnerLogin": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "format": "password",
+            "title": "Token",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "OwnerLogin"
+      },
+      "OwnerState": {
+        "properties": {
+          "owner": {
+            "type": "boolean",
+            "title": "Owner"
+          },
+          "login_available": {
+            "type": "boolean",
+            "title": "Login Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "owner",
+          "login_available"
+        ],
+        "title": "OwnerState"
+      },
       "PlanBlock": {
         "properties": {
           "task_id": {
@@ -2635,6 +2915,144 @@
           "reason"
         ],
         "title": "PlanBlock"
+      },
+      "PlanRequest": {
+        "properties": {
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/PlanTask"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Tasks"
+          },
+          "available_minutes": {
+            "type": "integer",
+            "maximum": 720.0,
+            "minimum": 0.0,
+            "title": "Available Minutes",
+            "default": 120
+          },
+          "day_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Start"
+          },
+          "day_end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day End"
+          },
+          "busy": {
+            "items": {
+              "$ref": "#/components/schemas/BusyInterval"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Busy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tasks"
+        ],
+        "title": "PlanRequest"
+      },
+      "PlanTask": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "estimated_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 6000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Minutes"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority",
+            "description": "Правка студента; оценка агента сюда не передаётся."
+          },
+          "due_requires_confirmation": {
+            "type": "boolean",
+            "title": "Due Requires Confirmation",
+            "default": false
+          },
+          "deadline_changed": {
+            "type": "boolean",
+            "title": "Deadline Changed",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "PlanTask",
+        "description": "Только то, что нужно для расчёта: название и текст задания на сервер не уходят."
       },
       "PreviewScenario": {
         "type": "string",

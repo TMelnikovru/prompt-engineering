@@ -4,10 +4,12 @@ import select
 import shutil
 import subprocess
 import sys
+from datetime import UTC
 from pathlib import Path
 
 import pytest
 
+from app import clock
 from app.db.url import postgresql_url
 
 if sys.platform == "win32":
@@ -90,3 +92,20 @@ def upstreams():
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+
+
+@pytest.fixture
+def freeze_clock(monkeypatch):
+    """Останавливает часы приложения: тесты с датами не зависят от дня запуска."""
+
+    def freeze(moment):
+        monkeypatch.setattr(clock, "now", lambda zone=UTC: moment.astimezone(zone))
+
+    return freeze
+
+
+@pytest.fixture
+def owner_client(monkeypatch):
+    """Запросы как от владельца сервера: личные источники открыты."""
+    for module in ("app.api.owner", "app.api.routes", "app.api.google_classroom"):
+        monkeypatch.setattr(f"{module}.is_owner", lambda request: True)

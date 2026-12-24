@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -7,7 +7,8 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import __version__
+from app import __version__, clock
+from app.api.ingestion import PRIVATE_SOURCE_IDS
 from app.api.schemas import (
     ApiError,
     ApiErrorDetail,
@@ -18,6 +19,7 @@ from app.api.schemas import (
     Task,
 )
 from app.connectors.smartlms_calendar import is_smartlms_noise
+from app.security import is_owner
 from app.services.dashboard import get_dashboard
 from app.services.dsba import dsba_materials, dsba_tasks, task_sort_key
 from app.services.fake_data import get_fake_dashboard
@@ -112,6 +114,7 @@ async def dashboard(
         return get_fake_dashboard(settings, available_minutes, set(completed.split(",")))
     result = get_dashboard(settings, scenario)
     database = request.app.state.database
+    owner = is_owner(request)
     if not settings.demo_mode:
         total = 0
         connected_any = False
@@ -121,8 +124,11 @@ async def dashboard(
                 visible = [
                     s
                     for s in stored_sources
-                    if s["kind"] not in {"dsba", "wiki_study"}
-                    or s["id"] in {dsba_source_id, wiki_source_id}
+                    if (
+                        s["id"] in {dsba_source_id, wiki_source_id}
+                        if s["kind"] in {"dsba", "wiki_study"}
+                        else owner or s["id"] not in PRIVATE_SOURCE_IDS
+                    )
                 ]
                 for stored in visible:
                     for index, source in enumerate(result.sources):
@@ -133,12 +139,13 @@ async def dashboard(
                 if dsba_source_id:
                     result.tasks = await dsba_tasks(database, dsba_source_id)
                     result.materials = await dsba_materials(database, dsba_source_id)
-                lms_tasks = [
-                    t
-                    for t in await dsba_tasks(database, "smartlms", kind="smartlms")
-                    if not is_smartlms_noise(t.title, t.course)
-                ]
-                result.tasks = sorted([*result.tasks, *lms_tasks], key=task_sort_key)
+                if owner:
+                    lms_tasks = [
+                        t
+                        for t in await dsba_tasks(database, "smartlms", kind="smartlms")
+                        if not is_smartlms_noise(t.title, t.course)
+                    ]
+                    result.tasks = sorted([*result.tasks, *lms_tasks], key=task_sort_key)
                 total = sum(s["document_count"] for s in visible)
                 connected_any = any(s["status"] == "connected" for s in visible)
             except SQLAlchemyError:
@@ -161,19 +168,17 @@ async def dashboard(
                 connected_any = connected_any or wiki_source.status in {"connected", "partial"}
 
         # Добавляем задания и статусы сдачи из Google Classroom (если подключён OAuth).
-        classroom_added = apply_classroom_to_dashboard(result, settings)
-        if classroom_added:
+        if owner and apply_classroom_to_dashboard(result, settings):
             connected_any = True
 
         # Применяем находки Telegram-агента (новые контесты/ДЗ, переносы сроков, отмены, материалы)
         # ДО отсечения просроченных дедлайнов, чтобы перенесённые КР/ДЗ вернулись в план.
-        watcher_applied = apply_watcher_to_dashboard(result, settings)
-        if watcher_applied:
+        if owner and apply_watcher_to_dashboard(result, settings):
             connected_any = True
 
         # Просроченные дедлайны старше 1 дня убираем, чтобы не захламлять задания и план.
         zone = ZoneInfo(settings.timezone)
-        now = datetime.now(zone)
+        now = clock.now(zone)
         result.tasks = _drop_expired_tasks(result.tasks, now.date(), zone, max_overdue_days=1)
         hidden_ids = {item for item in hidden.split(",") if item}
         if hidden_ids:

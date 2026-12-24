@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from app.api.ingestion import SyncResult, error
 from app.api.schemas import ApiError
 from app.connectors.wiki_study import WikiCatalog, WikiSelection, WikiStudyError
+from app.security import allow_request
 from app.services.ingestion import SyncBusy
 from app.services.wiki_study import get_wiki_catalog, sync_wiki_profile
 
@@ -53,10 +54,13 @@ async def catalog(request: Request) -> Any:
     responses={
         400: {"model": ApiError},
         409: {"model": ApiError},
+        429: {"model": ApiError},
         502: {"model": WikiStudySyncResult | ApiError},
     },
 )
 async def sync_profile(request: Request, selection: WikiSelection) -> Any:
+    if not allow_request(request, "profile-sync", limit=20, seconds=600):
+        return error(429, "too_many_requests", "Слишком много запросов. Подожди несколько минут.")
     try:
         result = await sync_wiki_profile(
             request.app.state.database, request.app.state.settings, selection

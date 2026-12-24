@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.ingestion import error
+from app.api.owner import owner_required
 from app.api.schemas import ApiError
 from app.services.telegram_watcher import (
     WatcherError,
@@ -41,7 +42,9 @@ class WatcherTestAnalyzeRequest(BaseModel):
     "/status",
     summary="Состояние Telegram-агента и список найденных изменений",
 )
-def status(request: Request) -> dict[str, Any]:
+def status(request: Request) -> Any:
+    if denied := owner_required(request):
+        return denied
     return get_watcher_status(request.app.state.settings)
 
 
@@ -55,6 +58,8 @@ def status(request: Request) -> dict[str, Any]:
     },
 )
 async def scan(request: Request, body: WatcherScanRequest | None = None) -> Any:
+    if denied := owner_required(request):
+        return denied
     settings = request.app.state.settings
     try:
         return await scan_telegram_watcher(
@@ -80,6 +85,8 @@ async def scan(request: Request, body: WatcherScanRequest | None = None) -> Any:
     responses={404: {"model": ApiError}},
 )
 def dismiss_item(request: Request, item_id: str) -> Any:
+    if denied := owner_required(request):
+        return denied
     updated = set_watcher_item_status(request.app.state.settings, item_id, "dismissed")
     if updated is None:
         return error(404, "watcher_item_not_found", "Запись Telegram-агента не найдена.")
@@ -92,6 +99,8 @@ def dismiss_item(request: Request, item_id: str) -> Any:
     responses={404: {"model": ApiError}},
 )
 def restore_item(request: Request, item_id: str) -> Any:
+    if denied := owner_required(request):
+        return denied
     updated = set_watcher_item_status(request.app.state.settings, item_id, "applied")
     if updated is None:
         return error(404, "watcher_item_not_found", "Запись Telegram-агента не найдена.")
@@ -104,6 +113,8 @@ def restore_item(request: Request, item_id: str) -> Any:
     responses={502: {"model": ApiError}},
 )
 async def test_analyze(request: Request, body: WatcherTestAnalyzeRequest) -> Any:
+    if denied := owner_required(request):
+        return denied
     try:
         return await analyze_sample_messages(
             request.app.state.database,

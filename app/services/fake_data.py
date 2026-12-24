@@ -3,6 +3,7 @@
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from app import clock
 from app.api.schemas import (
     Dashboard,
     DashboardMeta,
@@ -53,7 +54,7 @@ def get_fake_dashboard(
     *,
     now: datetime | None = None,
 ) -> Dashboard:
-    now = (now or datetime.now(ZoneInfo(settings.timezone))).astimezone(ZoneInfo(settings.timezone))
+    now = (now or clock.now(ZoneInfo(settings.timezone))).astimezone(ZoneInfo(settings.timezone))
     today = now.date()
     prefix = f"fake-{today.isoformat()}-"
 

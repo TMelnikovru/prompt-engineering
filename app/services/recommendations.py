@@ -29,6 +29,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from app import clock
 from app.api.schemas import Evidence, Source, Task
 from app.config import Settings
 from app.connectors.base import DocumentRecord
@@ -396,7 +397,7 @@ def load_persisted_telegram_cache(settings: Settings) -> int:
         if not isinstance(raw, dict):
             return 0
         now_mono = time.monotonic()
-        now_utc = datetime.now(UTC)
+        now_utc = clock.now(UTC)
         loaded = 0
         for key_str, entry in raw.items():
             key = tuple(item for item in key_str.split(",") if item)
@@ -1337,7 +1338,7 @@ async def _load_posts_from_db(
     database: Database, settings: Settings, channels_filter: set[str] | None = None
 ) -> tuple[list[PostInput], list[ChannelStatus]]:
     days = max(settings.telegram_history_days, settings.telegram_public_history_days, 30)
-    cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat()
+    cutoff = (clock.now(UTC) - timedelta(days=days)).isoformat()
     async with database.session() as session:
         rows = (
             await session.execute(
@@ -1472,7 +1473,7 @@ async def fetch_live_public_posts(
         if all_posts or cached is None:
             _LIVE_CACHE[normalized] = _LiveCacheEntry(
                 fetched_at=time.monotonic(),
-                synced_utc=datetime.now(UTC),
+                synced_utc=clock.now(UTC),
                 posts=list(all_posts),
                 statuses=[s.model_copy() for s in statuses],
             )
@@ -1497,7 +1498,7 @@ def build_recommendations_from_posts(
     now: datetime | None = None,
 ) -> RecommendationsResponse:
     zone = ZoneInfo(settings.timezone)
-    current = (now or datetime.now(UTC)).astimezone(zone)
+    current = (now or clock.now(UTC)).astimezone(zone)
 
     raw_events: list[RecommendedEvent] = []
     per_channel_counts: dict[str, int] = {}

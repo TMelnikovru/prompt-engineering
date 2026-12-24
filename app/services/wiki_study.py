@@ -18,6 +18,7 @@ from uuid import uuid4
 from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 
+from app import clock
 from app.api.schemas import Evidence, Material, Source, Task
 from app.config import Settings
 from app.connectors.base import DocumentRecord
@@ -244,7 +245,7 @@ async def sync_wiki_profile(
 ) -> dict:
     """Синхронизирует курсы выбранной программы/курса/группы с Вики ФКН."""
     source_id = selection.source_id
-    now = datetime.now(UTC)
+    now = clock.now(UTC)
 
     # Быстрый повторный вызов в течение 60 секунд возвращает кеш.
     if not force:
@@ -281,7 +282,7 @@ async def sync_wiki_profile(
         "transport": "direct",
         "has_more": batch.has_more,
     }
-    finished_at = datetime.now(UTC)
+    finished_at = clock.now(UTC)
     _store_memory_profile(
         selection, program_name, batch.records, status, batch.errors, scope, finished_at
     )

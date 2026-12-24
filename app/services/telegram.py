@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
@@ -10,6 +10,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from telethon import errors
 
+from app import clock
 from app.config import Settings
 from app.connectors.telegram import (
     TelegramError,
@@ -33,7 +34,7 @@ from app.services.ingestion import ingestion_lock, store_record
 
 async def sync_telegram(database: Database, settings: Settings) -> dict:
     async with ingestion_lock(database, "hse:telegram:sync"):
-        now, run_id = datetime.now(UTC), uuid4()
+        now, run_id = clock.now(UTC), uuid4()
         scope = {
             "chats": settings.telegram_chats,
             "folder": settings.telegram_folder,
@@ -142,14 +143,14 @@ async def sync_telegram(database: Database, settings: Settings) -> dict:
         except BaseException:
             async with database.session() as session, session.begin():
                 run = await session.get(IngestionRun, run_id)
-                run.status, run.finished_at = "interrupted", datetime.now(UTC)
+                run.status, run.finished_at = "interrupted", clock.now(UTC)
             raise
 
         status = "failed" if not completed else "partial" if failures or has_more else "success"
         scope = {**scope, "has_more": has_more, "completed_chats": completed}
         async with database.session() as session, session.begin():
             run = await session.get(IngestionRun, run_id)
-            run.status, run.finished_at = status, datetime.now(UTC)
+            run.status, run.finished_at = status, clock.now(UTC)
             run.created_count, run.updated_count = counts["created"], counts["updated"]
             run.unchanged_count, run.errors, run.scope = counts["unchanged"], failures[:100], scope
             source = await session.get(IngestionSource, "telegram")
@@ -191,7 +192,7 @@ class TelegramDigest(BaseModel):
 
 
 async def telegram_context(database: Database, settings: Settings) -> tuple[list[dict], dict]:
-    cutoff = (datetime.now(UTC) - timedelta(days=settings.telegram_history_days)).isoformat()
+    cutoff = (clock.now(UTC) - timedelta(days=settings.telegram_history_days)).isoformat()
     async with database.session() as session:
         source = await session.get(IngestionSource, "telegram")
         run = await session.scalar(

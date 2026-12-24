@@ -14,6 +14,7 @@ from pypdf import PdfReader
 from telethon import TelegramClient, errors, utils
 from telethon.tl import functions, types
 
+from app import clock
 from app.config import Settings
 from app.connectors.base import SourceRecord
 
@@ -287,7 +288,7 @@ async def convert_message(client, entity, message, settings: Settings) -> Telegr
         text=body,
         url=message_url(entity, message.id),
         published_at=published,
-        fetched_at=datetime.now(UTC),
+        fetched_at=clock.now(UTC),
         attributes={
             "chat_id": str(chat_id),
             "chat_title": chat_title,

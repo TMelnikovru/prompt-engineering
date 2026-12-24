@@ -79,10 +79,12 @@ class SyncResult(BaseModel):
     scope: dict[str, Any]
 
 
-def error(status: int, code: str, message: str) -> JSONResponse:
+def error(status: int, code: str, message: str, *, retryable: bool | None = None) -> JSONResponse:
+    if retryable is None:
+        retryable = status >= 500
     return JSONResponse(
         status_code=status,
-        content={"error": {"code": code, "message": message, "retryable": status >= 500}},
+        content={"error": {"code": code, "message": message, "retryable": retryable}},
     )
 
 

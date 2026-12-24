@@ -26,8 +26,12 @@ class Settings(BaseSettings):
     )
 
     demo_mode: bool = False
-    # Вымышленные данные для показа интерфейса; в рабочем режиме выключены.
-    fake_data_enabled: bool = False
+    # Кнопка «Посмотреть демо» на входе: вымышленные данные, помеченные как пример.
+    fake_data_enabled: bool = True
+    # Личные источники владельца (Classroom, SmartLMS, Telegram, почта) закрыты для гостей.
+    # Их открывает ключ владельца на сайте или запуск на своём компьютере.
+    owner_token: SecretStr | None = Field(default=None, min_length=16, repr=False)
+    local_owner: bool = False
     timezone: str = "Europe/Moscow"
     database_url: SecretStr | None = Field(default=None, repr=False)
     db_pool_size: int = Field(default=5, ge=1, le=50)

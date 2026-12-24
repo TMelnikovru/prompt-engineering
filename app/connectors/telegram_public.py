@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 from bs4 import BeautifulSoup
 
+from app import clock
 from app.config import Settings
 from app.connectors.base import DocumentRecord
 
@@ -148,7 +149,7 @@ async def fetch_channel(
 ) -> list[DocumentRecord]:
     """Последние посты за history_days, не больше telegram_public_pages страниц."""
     name = channel_name(ref)
-    now = now or datetime.now(UTC)
+    now = now or clock.now(UTC)
     days = (
         history_days
         if history_days is not None

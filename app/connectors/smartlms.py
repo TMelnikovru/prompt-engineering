@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from app import clock
 from app.config import Settings
 from app.connectors.base import DocumentRecord
 from app.connectors.wiki import clean_html
@@ -139,7 +140,7 @@ class SmartLmsConnector:
 
     async def deadlines(self, now: datetime | None = None) -> tuple[list[DocumentRecord], bool]:
         """Календарь действий: задания, тесты и прочее со сроком. Сданное Moodle убирает сам."""
-        now = now or datetime.now(UTC)
+        now = now or clock.now(UTC)
         start = int((now - timedelta(days=self.settings.smartlms_lookback_days)).timestamp())
         end = int((now + timedelta(days=self.settings.smartlms_lookahead_days)).timestamp())
         records: list[DocumentRecord] = []

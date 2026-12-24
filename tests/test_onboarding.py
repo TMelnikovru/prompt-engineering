@@ -12,7 +12,8 @@ from app.main import create_app
 
 
 def test_login_collects_dsba_selection_without_manual_connection_form():
-    with TestClient(create_app(Settings(_env_file=None, demo_mode=False))) as api:
+    guest = Settings(_env_file=None, demo_mode=False, fake_data_enabled=False)
+    with TestClient(create_app(guest)) as api:
         html = BeautifulSoup(api.get("/").text, "html.parser")
         assert html.body["data-demo-mode"] == "false"
         login = html.select_one("#signup-form")
@@ -35,7 +36,7 @@ def test_login_collects_dsba_selection_without_manual_connection_form():
 
 
 def test_fake_data_is_unavailable_when_disabled():
-    with TestClient(create_app(Settings(_env_file=None))) as api:
+    with TestClient(create_app(Settings(_env_file=None, fake_data_enabled=False))) as api:
         response = api.get("/api/v1/dashboard?data_source=fake")
         assert response.status_code == 404
         assert response.json()["error"]["code"] == "fake_data_disabled"

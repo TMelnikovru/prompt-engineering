@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from app import clock
 from app.config import Settings
 from app.connectors.base import DocumentRecord
 
@@ -104,7 +105,7 @@ def message_record(message: dict, fetched_at: datetime | None = None) -> Documen
         text=text,
         url=url,
         published_at=published,
-        fetched_at=fetched_at or datetime.now(UTC),
+        fetched_at=fetched_at or clock.now(UTC),
         content_type="text/plain",
         raw_content=text,
         revision_key="edit:" + str(edited or 0),

@@ -1,7 +1,8 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
 
 from sqlalchemy import func, select, update
 
+from app import clock
 from app.api.schemas import Evidence, Material, Task
 from app.config import Settings
 from app.connectors.dsba import DsbaConnector, DsbaError, DsbaSelection
@@ -45,7 +46,7 @@ async def sync_dsba(
                 and source.base_url == settings.dsba_base_url
                 and previous
                 and previous.finished_at
-                and (previous.finished_at > datetime.now(UTC) - timedelta(seconds=60))
+                and (previous.finished_at > clock.now(UTC) - timedelta(seconds=60))
             ):
                 return run_result(previous, source_id, cached=True)
             if source is None:
@@ -94,7 +95,7 @@ async def sync_dsba(
                 await session.execute(
                     update(IngestionRun)
                     .where(IngestionRun.source_id == source_id, IngestionRun.status == "running")
-                    .values(status="interrupted", finished_at=datetime.now(UTC))
+                    .values(status="interrupted", finished_at=clock.now(UTC))
                 )
                 run = IngestionRun(source_id=source_id, status="running", scope=scope)
                 session.add(run)
@@ -132,7 +133,7 @@ async def sync_dsba(
                     run.status = (
                         "partial" if errors and records else "failed" if errors else "success"
                     )
-                    run.finished_at = datetime.now(UTC)
+                    run.finished_at = clock.now(UTC)
                     run.created_count = counts["created"]
                     run.updated_count = counts["updated"]
                     run.unchanged_count = counts["unchanged"]
@@ -148,7 +149,7 @@ async def sync_dsba(
                 async with database.session() as session, session.begin():
                     run = await session.get(IngestionRun, run_id)
                     run.status = "interrupted"
-                    run.finished_at = datetime.now(UTC)
+                    run.finished_at = clock.now(UTC)
                 raise
 
 
@@ -274,7 +275,7 @@ async def refresh_dsba_profiles(database: Database, settings: Settings) -> list[
                 .limit(1)
             )
             delay = 60 if profile.last_error else settings.dsba_interval_seconds
-            if last is None or last.started_at < datetime.now(UTC) - timedelta(seconds=delay):
+            if last is None or last.started_at < clock.now(UTC) - timedelta(seconds=delay):
                 due.append(profile.config["selection"])
     results = []
     for value in due:

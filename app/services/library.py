@@ -1,8 +1,9 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
 from uuid import UUID
 
 from sqlalchemy import func, select
 
+from app import clock
 from app.db.models import AiArtifact, DocumentVersion, IngestionRun, IngestionSource, SourceDocument
 from app.db.session import Database
 from app.services.source_catalog import source_description, source_error_message
@@ -22,8 +23,7 @@ async def list_sources(database: Database) -> list[dict]:
             ).one()
             refreshed_at = source.last_synced_at or last_seen
             expired = refreshed_at is not None and refreshed_at < (
-                datetime.now(UTC)
-                - timedelta(seconds=2 * source.config.get("interval_seconds", 900))
+                clock.now(UTC) - timedelta(seconds=2 * source.config.get("interval_seconds", 900))
             )
             run = await session.scalar(
                 select(IngestionRun)
