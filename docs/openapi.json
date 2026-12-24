@@ -188,6 +188,54 @@
         }
       }
     },
+    "/api/v1/grading": {
+      "get": {
+        "tags": [
+          "dashboard"
+        ],
+        "summary": "Формулы оценок со страниц курсов",
+        "description": "Формулы взяты со страниц Вики ФКН выбранного профиля, рядом с каждой лежит цитата. Оценки студента сервер не получает: расчёт идёт в браузере.",
+        "operationId": "grading_api_v1_grading_get",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(wiki|dsba):[0-9a-f]{32}$",
+              "title": "Source Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CourseGrading"
+                  },
+                  "title": "Response Grading Api V1 Grading Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -2208,6 +2256,19 @@
               }
             ],
             "title": "Last Post At"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At",
+            "description": "Когда канал последний раз удалось прочитать."
           }
         },
         "type": "object",
@@ -2219,6 +2280,38 @@
           "status"
         ],
         "title": "ChannelStatus"
+      },
+      "CourseGrading": {
+        "properties": {
+          "course": {
+            "type": "string",
+            "title": "Course"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fetched At"
+          },
+          "formulas": {
+            "items": {
+              "$ref": "#/components/schemas/GradeFormula"
+            },
+            "type": "array",
+            "title": "Formulas"
+          }
+        },
+        "type": "object",
+        "required": [
+          "course",
+          "url",
+          "fetched_at",
+          "formulas"
+        ],
+        "title": "CourseGrading"
       },
       "Dashboard": {
         "properties": {
@@ -2798,6 +2891,30 @@
         ],
         "title": "Evidence"
       },
+      "GradeFormula": {
+        "properties": {
+          "formula": {
+            "type": "string",
+            "title": "Formula"
+          },
+          "quote": {
+            "type": "string",
+            "title": "Quote",
+            "description": "Строка страницы курса, из которой взята формула."
+          },
+          "heading": {
+            "type": "string",
+            "title": "Heading",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "formula",
+          "quote"
+        ],
+        "title": "GradeFormula"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -3262,6 +3379,12 @@
             ],
             "title": "Registration Deadline Text"
           },
+          "registration_closed": {
+            "type": "boolean",
+            "title": "Registration Closed",
+            "description": "Срок регистрации прошёл, а событие ещё не началось.",
+            "default": false
+          },
           "location": {
             "anyOf": [
               {
@@ -3666,6 +3789,17 @@
             "type": "string",
             "title": "Course"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "assignment",
+              "exam",
+              "study"
+            ],
+            "title": "Kind",
+            "description": "exam — контрольная, коллоквиум или экзамен; study — совет без срока.",
+            "default": "assignment"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -3793,7 +3927,8 @@
                 "type": "string",
                 "enum": [
                   "add_task",
-                  "update_deadline"
+                  "update_deadline",
+                  "cancel_task"
                 ]
               },
               {
@@ -3801,6 +3936,12 @@
               }
             ],
             "title": "Watcher Action"
+          },
+          "possibly_cancelled": {
+            "type": "boolean",
+            "title": "Possibly Cancelled",
+            "description": "В чате написали об отмене; источник курса её не подтвердил.",
+            "default": false
           }
         },
         "type": "object",
