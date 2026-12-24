@@ -3,9 +3,10 @@ import logging
 from contextlib import asynccontextmanager, suppress
 from hashlib import sha256
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -30,6 +31,15 @@ from app.services.wiki_study import load_persisted_profiles, refresh_persisted_w
 
 logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class ImmutableFiles(StaticFiles):
+    """Файлы по адресу с хешем сборки: новая сборка получает новый адрес, проверять их незачем."""
+
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
 
 
 async def _local_auto_refresh_loop(database: Database | None, settings: Settings) -> None:
@@ -149,7 +159,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         digest.update(asset.read_bytes())
     asset_version = digest.hexdigest()[:12]
     # Relative JS imports inherit this prefix and load the same asset generation.
-    application.mount("/static/" + asset_version, StaticFiles(directory=static_root), name="static")
+    application.mount(
+        "/static/" + asset_version, ImmutableFiles(directory=static_root), name="static"
+    )
     application.mount("/static", StaticFiles(directory=static_root), name="static-legacy")
     templates = Jinja2Templates(directory=ROOT / "frontend" / "templates")
 
@@ -177,11 +189,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             context={
                 "demo_mode": resolved_settings.demo_mode,
                 "fake_enabled": resolved_settings.fake_data_enabled,
+                "icons": request.url_for("static", path="/icons.svg").path,
                 "nonce": request.state.csp_nonce,
             },
         )
         response.headers["Cache-Control"] = "no-cache"
         return response
+
+    # Service worker действует только на свой путь и ниже, поэтому отдаётся из корня сайта.
+    worker = (static_root / "sw.js").read_text("utf-8").replace("__VERSION__", asset_version)
+
+    @application.get("/sw.js", include_in_schema=False)
+    def service_worker() -> Response:
+        return Response(worker, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+    @application.get("/manifest.webmanifest", include_in_schema=False)
+    def manifest() -> FileResponse:
+        return FileResponse(
+            static_root / "manifest.webmanifest", media_type="application/manifest+json"
+        )
+
+    @application.get("/icon-{size}.png", include_in_schema=False)
+    def app_icon(size: Literal["192", "512"]) -> FileResponse:
+        return FileResponse(static_root / f"icon-{size}.png")
 
     @application.get("/telegram", response_class=HTMLResponse, include_in_schema=False)
     def telegram_page(request: Request) -> HTMLResponse:

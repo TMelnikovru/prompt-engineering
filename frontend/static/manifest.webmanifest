@@ -1,0 +1,22 @@
+{
+  "name": "ВАСЯ: учёба в Вышке",
+  "short_name": "ВАСЯ",
+  "description": "Задания, сроки, материалы и события студента Вышки в одном месте.",
+  "lang": "ru",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#1d4aa8",
+  "theme_color": "#1d4aa8",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Задания", "url": "/#tasks" },
+    { "name": "Расписание", "url": "/#timetable" },
+    { "name": "Оценки", "url": "/#grades" }
+  ]
+}

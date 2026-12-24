@@ -1,58 +1,16 @@
 // Раздел «Курсы и лекции» и виджет на «Сегодня»: живые рекомендации из Telegram-дайджестов ВШЭ.
 import { fetchRecommendations, refreshRecommendations } from "./api.js";
+import { $, $$, icon, load, node, safeUrl, save } from "./core.js";
 
-const STORE = "hse-agent:";
 const DEFAULT_CHANNELS = ["@fcs_hse", "@fcs_life", "@sci_fcs", "@cshsedpo", "@dsba_hse"];
 const URGENCY_LABELS = {
-  today: "Сегодня / идёт",
+  today: "Сегодня",
   soon: "Скоро",
   this_week: "На неделе",
   upcoming: "В этом месяце",
-  later: "Скоро старт",
+  later: "Позже",
   past: "Прошло",
 };
-
-function load(key, fallback) {
-  try {
-    const raw = localStorage.getItem(STORE + key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function save(key, value) {
-  try {
-    localStorage.setItem(STORE + key, JSON.stringify(value));
-  } catch { /* приватный режим */ }
-}
-
-function node(tag, className, text) {
-  const item = document.createElement(tag);
-  if (className) item.className = className;
-  if (text !== undefined) item.textContent = text;
-  return item;
-}
-
-function icon(name, className = "icon") {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", className);
-  svg.setAttribute("aria-hidden", "true");
-  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-  use.setAttribute("href", "/static/icons.svg#" + name);
-  svg.append(use);
-  return svg;
-}
-
-function safeHref(url) {
-  if (!url) return null;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : null;
-  } catch {
-    return null;
-  }
-}
 
 function formatWhen(item, tz) {
   if (item.starts_at) {
@@ -77,12 +35,10 @@ function formatWhen(item, tz) {
 }
 
 export function createRecommendationsController({ getProgram, onToast, onUpdated }) {
-  const $ = (selector, root = document) => root.querySelector(selector);
-  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-
   const state = {
     data: null,
     loading: false,
+    request: 0,
     error: null,
     category: "all",
     daysAhead: "",
@@ -196,9 +152,7 @@ export function createRecommendationsController({ getProgram, onToast, onUpdated
     if (item.is_free) {
       badges.append(node("span", "rec-badge rec-badge-free", "Бесплатно"));
     }
-    const score = node("span", "rec-score", `${item.score}%`);
-    score.title = "Оценка релевантности и срочности (рекомендация)";
-    head.append(badges, score);
+    head.append(badges);
     card.append(head);
 
     if (item.organizer) {
@@ -238,7 +192,7 @@ export function createRecommendationsController({ getProgram, onToast, onUpdated
     }
 
     const actions = node("div", "rec-actions");
-    const detailsHref = safeHref(item.details_url);
+    const detailsHref = safeUrl(item.details_url);
     if (detailsHref) {
       const link = node("a", "button button-primary rec-btn-sm");
       link.href = detailsHref;
@@ -247,7 +201,7 @@ export function createRecommendationsController({ getProgram, onToast, onUpdated
       link.append(node("span", "", "Подробнее"), icon("external"));
       actions.append(link);
     }
-    const sourceHref = safeHref(item.source_url);
+    const sourceHref = safeUrl(item.source_url);
     if (sourceHref) {
       const tg = node("a", "button button-ghost rec-btn-sm");
       tg.href = sourceHref;
@@ -318,8 +272,8 @@ export function createRecommendationsController({ getProgram, onToast, onUpdated
       return;
     }
     empty.hidden = true;
-    if (summary) summary.textContent = `Все активности (${visible.length}) →`;
-    list.replaceChildren(...visible.slice(0, 6).map((item) => {
+    if (summary) summary.textContent = `Все активности: ${visible.length}`;
+    list.replaceChildren(...visible.slice(0, 3).map((item) => {
       const li = node("li", "today-rec-item");
       const top = node("div", "today-rec-top");
       top.append(
@@ -333,7 +287,7 @@ export function createRecommendationsController({ getProgram, onToast, onUpdated
         : (item.location || item.reasons?.[0] || item.source_title);
       const sub = node("p", "today-rec-reason", subText);
       const links = node("div", "today-rec-links");
-      const href = safeHref(item.details_url || item.source_url);
+      const href = safeUrl(item.details_url || item.source_url);
       if (href) {
         const a = node("a", "guide-link");
         a.href = href;
@@ -387,7 +341,8 @@ export function createRecommendationsController({ getProgram, onToast, onUpdated
   }
 
   async function loadData({ refresh = false } = {}) {
-    if (state.loading) return;
+    // Настройки поменяли, пока шла загрузка: важен последний запрос, ответ на прежний не нужен.
+    const request = ++state.request;
     state.loading = true;
     state.error = null;
     const refreshBtn = $("#rec-refresh");
@@ -403,23 +358,28 @@ export function createRecommendationsController({ getProgram, onToast, onUpdated
         daysAhead: state.daysAhead ? Number(state.daysAhead) : undefined,
         channels: effectiveChannels(),
       };
-      state.data = refresh
+      const data = refresh
         ? await refreshRecommendations(options)
         : await fetchRecommendations(options);
+      if (request !== state.request) return;
+      state.data = data;
       if (refresh && onToast) {
         onToast("Каналы обновлены", `Найдено актуальных курсов и лекций: ${state.data.total_extracted}`);
       }
     } catch (error) {
+      if (request !== state.request) return;
       state.error = error.message || "Не удалось загрузить рекомендации.";
       if (refresh && onToast) onToast("Ошибка обновления каналов", state.error, "error");
     } finally {
-      state.loading = false;
-      if (refreshBtn) {
-        refreshBtn.disabled = false;
-        refreshBtn.classList.remove("is-loading");
+      if (request === state.request) {
+        state.loading = false;
+        if (refreshBtn) {
+          refreshBtn.disabled = false;
+          refreshBtn.classList.remove("is-loading");
+        }
+        renderAll();
+        onUpdated?.(state.data);
       }
-      renderAll();
-      if (onUpdated) onUpdated(state.data);
     }
   }
 

@@ -65,7 +65,7 @@ def get_fake_dashboard(
         return [
             Evidence(
                 source_id="fake",
-                title="Фейк-данные · пример условия",
+                title="Учебный пример · пример условия",
                 quote=quote,
                 url=f"/demo/materials/{slug}",
                 external_id=prefix + slug,
@@ -151,7 +151,7 @@ def get_fake_dashboard(
             + [
                 Evidence(
                     source_id="fake",
-                    title="Фейк-данные · противоречащая версия",
+                    title="Учебный пример · противоречащая версия",
                     quote="Учебный пример, вторая версия без пояснения о переносе: защита "
                     f"{today + timedelta(days=3):%d.%m.%Y}, время не указано.",
                     url="/demo/materials/project",
@@ -183,13 +183,13 @@ def get_fake_dashboard(
             mode="demo",
             generated_at=now,
             timezone=settings.timezone,
-            notice="Фейк-данные: все задания, сроки и материалы вымышлены. "
+            notice="Учебный пример: все задания, сроки и материалы вымышлены. "
             "Это демонстрация возможностей, а не данные университетских сервисов.",
         ),
         sources=[
             Source(
                 id="fake",
-                name="Фейк-данные",
+                name="Учебный пример",
                 status="connected",
                 last_synced_at=now,
                 description="Вымышленные задания и материалы для знакомства с сайтом. "

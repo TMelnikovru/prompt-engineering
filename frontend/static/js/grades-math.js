@@ -1,133 +1,322 @@
 // Расчёт оценок без обращения к странице и серверу: проверяется в tests/test_grades.py.
+// Формула разбирается как сумма «вес × часть». Всё, что так не записать (условия, пределы
+// ниже 10, произведение двух оценок), не угадываем, а возвращаем понятную ошибку.
 
-const NUMBER = String.raw`\d+(?:[.,]\d+)?`;
-const TIMES = String.raw`[*·×∙⋅]`;
-const WEIGHT_FIRST = new RegExp(String.raw`^(${NUMBER})\s*(%?)\s*${TIMES}?\s*(.+)$`, "u");
-const WEIGHT_LAST = new RegExp(String.raw`^(.+?)\s*${TIMES}\s*(${NUMBER})\s*(%?)$`, "u");
-const WEIGHT_IN_BRACKETS = new RegExp(String.raw`^(.+?)\s*\(\s*(${NUMBER})\s*%\s*\)$`, "u");
 const MAX_COMPONENTS = 20;
+const MAX_LENGTH = 2000;
+const TIMES = "*·×∙⋅•";
+const ROUND = /^(округление|округлению|округл|окр|round\d*|ceil|floor)$/iu;
+const MIN = /^(min|мин)$/iu;
+const CONDITION = /^(max|макс|if|если|при|median)$/iu;
+const EXTRA = /^доп(?:\.|\s|$|олнит)|^extra/iu;
+const COMMENT = /\((?:no rounding|without rounding|без округления)[^)]*\)/giu;
 
-const toNumber = (text) => Number(text.replace(",", "."));
-const key = (name) => name.toLowerCase().replace(/[\s_.]+/g, "").replace(/ё/g, "е");
+const key = (name) => name.toLowerCase().replace(/[\s_.'’<>-]+/g, "").replace(/ё/g, "е")
+  // Латинские O, C, K… в русских формулах неотличимы от кириллицы.
+  .replace(/[aceopxkmhtb]/g, (char) => "асеорхкмнтв"["aceopxkmhtb".indexOf(char)]);
 const round4 = (value) => Math.round(value * 10000) / 10000;
 
-function cleanName(raw) {
-  let name = raw.replace(/\s+/g, " ").trim().replace(/^[*·×∙⋅\s]+|[*·×∙⋅\s.,;]+$/gu, "");
-  // Внешние скобки вокруг названия ничего не значат: «0.3 * (ДЗ)».
-  while (/^\([^()]*\)$/.test(name)) name = name.slice(1, -1).trim();
-  return name;
-}
+class FormulaError extends Error {}
 
-function parseTerm(raw) {
-  const term = raw.trim();
-  const bracket = term.match(WEIGHT_IN_BRACKETS);
-  if (bracket) return { name: cleanName(bracket[1]), weight: toNumber(bracket[2]) / 100 };
-  const first = term.match(WEIGHT_FIRST);
-  if (first) {
-    return { name: cleanName(first[3]), weight: toNumber(first[1]) / (first[2] ? 100 : 1) };
+function tokenize(text) {
+  const tokens = [];
+  let rest = text.replace(COMMENT, " ").replace(/[–—−]/g, "-").replace(/[<>]/g, "")
+    .replace(/[{[]/g, "(").replace(/[}\]]/g, ")");
+  while (rest) {
+    let match = rest.match(/^\s+/);
+    if (match) { rest = rest.slice(match[0].length); continue; }
+    match = rest.match(/^(\d+(?:[.,]\d+)?)\s*(%?)/);
+    if (match) {
+      tokens.push({ type: "number", value: Number(match[1].replace(",", ".")) / (match[2] ? 100 : 1) });
+      rest = rest.slice(match[0].length);
+      continue;
+    }
+    // Название: буквы, цифры, «ДЗ1-5», «к/р», «Interim 2'», «вес 1 полугодия».
+    match = rest.match(/^[\p{L}_](?:[\p{L}\d_'’"«».№:]|[-/](?=[\p{L}\d])|\s+(?=[\p{L}\d]))*/u);
+    if (match) {
+      tokens.push({ type: "name", value: match[0].replace(/\s+/g, " ").replace(/[\s.:]+$/, "") });
+      rest = rest.slice(match[0].length);
+      continue;
+    }
+    const char = rest[0];
+    if (TIMES.includes(char)) tokens.push({ type: "*" });
+    else if ("+-/(),;".includes(char)) tokens.push({ type: char === ";" ? "," : char });
+    else throw new FormulaError("В формуле есть непонятный знак «" + char + "». Добавь части вручную.");
+    rest = rest.slice(1);
   }
-  const last = term.match(WEIGHT_LAST);
-  if (last) return { name: cleanName(last[1]), weight: toNumber(last[2]) / (last[3] ? 100 : 1) };
-  return null;
+  return tokens;
 }
 
-/** Делит по знаку на верхнем уровне, не заходя в скобки. */
-function splitTop(text, separator) {
-  const parts = [];
-  let depth = 0;
-  let current = "";
-  for (const char of text) {
-    if (char === "(") depth += 1;
-    if (char === ")") depth -= 1;
-    if (char === separator && depth === 0) {
-      parts.push(current);
-      current = "";
-    } else current += char;
+// Линейное выражение: число плюс веса частей.
+const constant = (value) => ({ constant: value, parts: new Map() });
+const isConstant = (value) => value.parts.size === 0;
+
+function scale(value, factor) {
+  return {
+    constant: value.constant * factor,
+    parts: new Map([...value.parts].map(([id, part]) => [id, { ...part, weight: part.weight * factor }])),
+  };
+}
+
+function add(left, right) {
+  const parts = new Map(left.parts);
+  for (const [id, part] of right.parts) {
+    const same = parts.get(id);
+    parts.set(id, same ? { ...same, weight: same.weight + part.weight } : part);
   }
-  parts.push(current);
-  return parts;
+  return { constant: left.constant + right.constant, parts };
 }
 
-function parseSum(text) {
-  const terms = splitTop(text, "+").map((part) => part.trim()).filter(Boolean);
-  const components = terms.map(parseTerm);
-  if (!components.length || components.some((item) => !item || !item.name || !(item.weight > 0))) {
+function multiply(left, right) {
+  if (isConstant(left)) return scale(right, left.constant);
+  if (isConstant(right)) return scale(left, right.constant);
+  throw new FormulaError("В формуле перемножаются оценки. Добавь части вручную.");
+}
+
+function parseExpression(tokens) {
+  let position = 0;
+  const peek = (offset = 0) => tokens[position + offset]?.type;
+
+  function args() {
+    position += 1;
+    const values = [sum()];
+    while (peek() === ",") { position += 1; values.push(sum()); }
+    // Последняя скобка на странице иногда потеряна.
+    if (peek() === ")") position += 1;
+    else if (position < tokens.length) throw new FormulaError("Не сходятся скобки в формуле.");
+    return values;
+  }
+
+  function call(name) {
+    if (CONDITION.test(name)) {
+      throw new FormulaError("В формуле есть условие. Добавь части вручную.");
+    }
+    if (ROUND.test(name)) return args()[0];
+    if (MIN.test(name)) {
+      const values = args();
+      const limits = values.filter(isConstant);
+      const rest = values.filter((value) => !isConstant(value));
+      // Предел 10 — это сама шкала. Предел ниже меняет расчёт, его не угадываем.
+      if (rest.length === 1 && limits.every((value) => value.constant >= 10)) return rest[0];
+      throw new FormulaError("В формуле есть предел ниже 10. Добавь части вручную.");
+    }
     return null;
   }
-  return components;
+
+  function factor() {
+    const token = tokens[position];
+    if (!token) throw new FormulaError("Формула обрывается. Проверь её на странице курса.");
+    if (token.type === "number") { position += 1; return constant(token.value); }
+    if (token.type === "(") {
+      const values = args();
+      if (values.length > 1) throw new FormulaError("Лишняя запятая в формуле.");
+      return values[0];
+    }
+    if (token.type !== "name") throw new FormulaError("Не получилось разобрать формулу. Добавь части вручную.");
+    position += 1;
+    let name = token.value;
+    if (peek() === "(") {
+      // «Накопленная оценка равна округлению(…)»: функция — последнее слово.
+      const value = call(name.split(" ").at(-1));
+      if (value) return value;
+      // «О(КОН)» — оценка за КОН, «Hackathon (Exam)» — одно название.
+      if (peek(1) === "name" && peek(2) === ")") {
+        const inner = tokens[position + 1].value;
+        name = /^[оo]$/iu.test(name) ? inner : name + " (" + inner + ")";
+        position += 3;
+      }
+    }
+    return { constant: 0, parts: new Map([[key(name), { name, weight: 1 }]]) };
+  }
+
+  function product() {
+    let value = factor();
+    for (;;) {
+      const next = peek();
+      if (next === "*") { position += 1; value = multiply(value, factor()); }
+      else if (next === "/") {
+        position += 1;
+        const divisor = factor();
+        if (!isConstant(divisor) || !divisor.constant) {
+          throw new FormulaError("В формуле есть деление на оценку. Добавь части вручную.");
+        }
+        value = scale(value, 1 / divisor.constant);
+      } else if (next === "name" || next === "(" || (next === "number" && !isConstant(value))) {
+        value = multiply(value, factor());
+      } else return value;
+    }
+  }
+
+  function sum() {
+    let value = product();
+    while (peek() === "+" || peek() === "-") {
+      const sign = peek() === "+" ? 1 : -1;
+      position += 1;
+      value = add(value, scale(product(), sign));
+    }
+    return value;
+  }
+
+  const value = sum();
+  // После формулы бывает пояснение через запятую или лишняя скобка.
+  if (position < tokens.length && peek() !== "," && peek() !== ")") {
+    throw new FormulaError("Не получилось разобрать формулу. Добавь части вручную.");
+  }
+  return value;
 }
 
-/**
- * Разбирает формулу вида «Итог = 0,3*ДЗ + 0,7*Экз». Строки «Накоп = …» подставляются
- * в основную. Формулы с min, max или условиями не угадываем: возвращаем понятную ошибку.
- */
-export function parseFormula(text) {
-  const lines = String(text ?? "").split(/\n|;/).map((line) => line.trim()).filter(Boolean);
-  if (!lines.length) return { ok: false, error: "Вставь формулу из программы курса." };
-  const equations = [];
-  for (const line of lines) {
-    const cut = line.lastIndexOf("=");
-    const left = cut < 0 ? "" : cleanName(line.slice(0, cut).split("=")[0]);
-    const right = cut < 0 ? line : line.slice(cut + 1);
-    if (/\b(min|max|round|if)\b|мин\s*\(|макс\s*\(|если/iu.test(right)) {
-      return { ok: false, error: "В формуле есть условие или min/max. Добавь части вручную." };
-    }
-    const components = parseSum(right);
-    if (components) equations.push({ left, components });
+/** «Одз, Окр, Оэкз» → «дз, кр, экз»: буква О значит «оценка» и только мешает читать. */
+function readableNames(parts) {
+  const stripped = parts.map((part) => part.name.replace(/^[OОoо]_/u, "").trim());
+  const prefixed = parts.length > 2 && parts.every((part) => /^[OО]_?\p{L}/u.test(part.name));
+  return parts.map((part, index) => {
+    let name = stripped[index];
+    if (prefixed || /^[OО]\p{Ll}/u.test(part.name)) name = part.name.replace(/^[OО]_?/u, "");
+    name = name.replace(/_/g, " ").trim() || part.name;
+    return { ...part, name: name[0].toUpperCase() + name.slice(1) };
+  });
+}
+
+function parseEquation(line) {
+  const pieces = line.split("=").map((part) => part.trim()).filter(Boolean);
+  if (!pieces.length || line.length > MAX_LENGTH) return null;
+  const left = line.includes("=") && pieces.length > 1 ? pieces[0] : "";
+  // «И = Round(0,3*ЭК + 0,7*Н) = Round(…)»: в последней записи всё уже раскрыто.
+  const value = parseExpression(tokenize(pieces.at(-1)));
+  const parts = [...value.parts.values()];
+  if (parts.length < 2 || Math.abs(value.constant) > 1e-9) {
+    throw new FormulaError("В строке нет частей с весами. Пример: 0,3*ДЗ + 0,3*КР + 0,4*Экзамен.");
   }
-  if (!equations.length) {
-    return { ok: false, error: "Не получилось разобрать. Пример: 0,3*ДЗ + 0,3*КР + 0,4*Экзамен." };
+  if (parts.some((part) => part.weight <= 0)) {
+    throw new FormulaError("В формуле есть вычитание. Добавь части вручную.");
   }
-  // Основная формула — та, чьё имя не используется внутри других.
-  const used = new Set(equations.flatMap((item) => item.components.map((part) => key(part.name))));
-  const main = equations.find((item) => !item.left || !used.has(key(item.left))) || equations[0];
-  const known = new Map(equations.filter((item) => item !== main && item.left)
-    .map((item) => [key(item.left), item.components]));
-  const expand = (components, scale, depth) => components.flatMap((part) => {
-    const inner = depth < 4 ? known.get(key(part.name)) : null;
-    return inner ? expand(inner, scale * part.weight, depth + 1)
-      : [{ name: part.name, weight: round4(scale * part.weight) }];
+  return { left: left.replace(/^.*:\s*/u, "").trim(), line, parts };
+}
+
+const FINAL = /итог|final|total|result|результ|курс|формула оценки|^[оof]$/iu;
+const INTERIM = /накоп|пром|interim|модул|часть|полугод|^[нc]$/iu;
+
+function finish(equation, known) {
+  const expand = (parts, factor, seen) => parts.flatMap((part) => {
+    const id = key(part.name);
+    const inner = seen.has(id) || seen.size > 4 ? null : known.get(id);
+    return inner ? expand(inner.parts, factor * part.weight, new Set([...seen, id]))
+      : [{ name: part.name, weight: factor * part.weight }];
   });
   const merged = new Map();
-  for (const part of expand(main.components, 1, 0)) {
-    const id = key(part.name);
-    const same = merged.get(id);
-    if (same) same.weight = round4(same.weight + part.weight);
-    else merged.set(id, { ...part });
+  for (const part of expand(equation.parts, 1, new Set([key(equation.left)]))) {
+    const same = merged.get(key(part.name));
+    if (same) same.weight += part.weight;
+    else merged.set(key(part.name), { ...part });
   }
-  const components = [...merged.values()];
+  let components = [...merged.values()];
   if (components.length > MAX_COMPONENTS) return { ok: false, error: "Слишком много частей." };
-  const total = round4(components.reduce((sum, part) => sum + part.weight, 0));
+  const sum = components.reduce((total, part) => total + part.weight, 0);
   // «30*ДЗ + 70*Экз» — те же проценты без знака.
-  if (Math.abs(total - 100) < 0.5) {
-    for (const part of components) part.weight = round4(part.weight / 100);
+  const divisor = Math.abs(sum - 100) < 0.5 ? 100 : 1;
+  components = components.map((part) => ({ name: part.name, weight: round4(part.weight / divisor) }));
+  // Бонус прибавляется сверху: без него остальные части уже дают 100%.
+  let required = components.reduce((all, part) => all + part.weight, 0);
+  for (const looksLikeBonus of [
+    (part) => part.weight === 1,
+    (part) => /бонус|bonus/iu.test(part.name),
+    (part) => EXTRA.test(part.name),
+  ]) {
+    for (const part of components) {
+      if (part.bonus || !looksLikeBonus(part) || required - part.weight < 0.999) continue;
+      part.bonus = true;
+      required -= part.weight;
+    }
   }
-  return { ok: true, components, total: Math.abs(total - 100) < 0.5 ? round4(total / 100) : total };
+  components = readableNames(components);
+  const total = round4(components.filter((part) => !part.bonus).reduce((all, part) => all + part.weight, 0));
+  return { ok: true, name: equation.left, components, total };
+}
+
+/** Все варианты расчёта из строк курса; первым идёт самый похожий на итоговую оценку. */
+export function parseVariants(lines) {
+  const equations = [];
+  let error = null;
+  for (const line of lines) {
+    try {
+      const equation = parseEquation(line);
+      if (equation) equations.push(equation);
+    } catch (problem) {
+      if (!(problem instanceof FormulaError)) throw problem;
+      error ||= problem.message;
+    }
+  }
+  const known = new Map();
+  for (const item of equations) {
+    const id = key(item.left);
+    // Две разные формулы с одним именем: подставлять нельзя, неизвестно какую.
+    if (id) known.set(id, known.has(id) ? null : item);
+  }
+  const used = new Set(equations.flatMap((item) => item.parts.map((part) => key(part.name))));
+  const rated = equations.map((equation, index) => {
+    const result = finish(equation, known);
+    const rating = (FINAL.test(equation.left) ? 4 : 0) - (INTERIM.test(equation.left) ? 3 : 0)
+      + (equation.left && used.has(key(equation.left)) ? -2 : 0)
+      + (result.ok && Math.abs(result.total - 1) < 0.01 ? 1 : 0);
+    return { result: { ...result, line: equation.line }, rating, index };
+  }).filter((item) => item.result.ok);
+  rated.sort((a, b) => b.rating - a.rating || a.index - b.index);
+  return { variants: rated.map((item) => item.result), error };
+}
+
+/** Одна формула, при желании с расшифровкой: «Накоп = …» отдельной строкой. */
+export function parseFormula(text) {
+  const lines = String(text ?? "").split(/\n/).map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return { ok: false, error: "Вставь формулу из программы курса." };
+  const { variants, error } = parseVariants(lines);
+  const best = variants.find((item) => item.components.length > 1) || null;
+  if (!best || (error && lines.length === 1)) {
+    return { ok: false, error: error || "Не получилось разобрать. Пример: 0,3*ДЗ + 0,3*КР + 0,4*Экзамен." };
+  }
+  return { ok: true, components: best.components, total: best.total };
 }
 
 export const validScore = (value) =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10;
 
+/** «8», «8,5», «17/20» → оценка по десятибалльной шкале; непонятное — null. */
+export function parseScore(text) {
+  const value = String(text ?? "").trim().replace(/,/g, ".");
+  if (!value) return null;
+  const share = value.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+  if (share) {
+    const score = Number(share[2]) ? round4((Number(share[1]) / Number(share[2])) * 10) : NaN;
+    return validScore(score) ? score : null;
+  }
+  return /^\d+(\.\d+)?$/.test(value) && validScore(Number(value)) ? Number(value) : null;
+}
+
 /** Что уже набрано и что возможно. Пустая оценка — «ещё не выставлена», а не ноль. */
 export function courseTotals(components) {
   let earned = 0;
+  let extra = 0;
   let gradedWeight = 0;
   let totalWeight = 0;
-  for (const { weight, score } of components) {
+  for (const { weight, score, bonus } of components) {
+    if (bonus) {
+      if (validScore(score)) extra += weight * score;
+      continue;
+    }
     totalWeight += weight;
     if (!validScore(score)) continue;
     earned += weight * score;
     gradedWeight += weight;
   }
   const remaining = Math.max(0, round4(totalWeight - gradedWeight));
+  const capped = (value) => Math.min(10, round4(value));
   return {
-    earned: round4(earned),
+    earned: capped(earned + extra),
     gradedWeight: round4(gradedWeight),
     totalWeight: round4(totalWeight),
     remaining,
     average: gradedWeight ? round4(earned / gradedWeight) : null,
-    worst: round4(earned),
-    best: round4(earned + remaining * 10),
+    worst: capped(earned + extra),
+    best: capped(earned + extra + remaining * 10),
   };
 }
 
@@ -149,5 +338,5 @@ export function neededFor(components, target) {
 export function finalGrade(components) {
   const { earned, remaining, totalWeight } = courseTotals(components);
   if (!totalWeight || remaining > 0) return null;
-  return Math.floor(earned + 0.5 + 1e-9);
+  return Math.min(10, Math.floor(earned + 0.5 + 1e-9));
 }

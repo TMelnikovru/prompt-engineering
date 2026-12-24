@@ -1,10 +1,16 @@
+// Правила учебного профиля. Чистые функции: их проверяет tests/test_onboarding.py.
 export const PROFILE_KEY = "hse-agent:profile";
 export const SELECTION_KEY = "hse-dsba-selection";
-// The server decides whether the fictional example exists at all.
+// Учебный пример показываем, только если его включил сервер.
 export const FAKE_ENABLED = globalThis.document?.body?.dataset.fakeEnabled === "true";
 
 export function normalizeName(value) {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+}
+
+/** «Иванова Анна Петровна» → «ИА», «Аня» → «А». */
+export function initials(name) {
+  return normalizeName(name).split(" ").filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
 
 export function validSavedSelection(value) {
@@ -22,13 +28,14 @@ export function savedSelection(profile, legacy) {
   return validSavedSelection(value) ? value : null;
 }
 
+/** Профиль готов: выбрана группа, открыт пример или студент ведёт задания сам. Имя не обязательно. */
 export function completeProfile(profile, choice, fakeEnabled = FAKE_ENABLED) {
-  return normalizeName(profile?.name).split(" ").filter(Boolean).length >= 2
-    && ((fakeEnabled && profile?.data_source === "fake") || validSavedSelection(choice));
+  if (profile?.data_source === "own") return true;
+  return (fakeEnabled && profile?.data_source === "fake") || validSavedSelection(choice);
 }
 
 export function selectedDataSource(profile, choice, fakeEnabled = FAKE_ENABLED) {
-  if (profile?.data_source === "live" || (fakeEnabled && profile?.data_source === "fake")) {
+  if (["live", "own"].includes(profile?.data_source) || (fakeEnabled && profile?.data_source === "fake")) {
     return profile.data_source;
   }
   return validSavedSelection(choice) || !fakeEnabled ? "live" : "fake";

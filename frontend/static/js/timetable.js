@@ -1,7 +1,10 @@
 // Раздел «Расписание»: недельная сетка (Пн–Вс) с парами, дедлайнами Вики ФКН,
 // лекциями из Telegram-дайджестов и блоками плана дня + сводка активных курсов.
 
-const STORE = "hse-agent:";
+import { $, $$, addDays, clock, dateKey, dayMonth, emit, load, node, safeUrl, save, toast, tz, weekdayIndex } from "./core.js";
+import { deadline, isDone, isStudy, state as app } from "./store.js";
+import { parseCalendar } from "./ics.js";
+
 const DAY_NAMES = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 const DAY_FULL = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"];
 const HSE_SLOTS = [
@@ -14,89 +17,27 @@ const HSE_SLOTS = [
   ["19:40", "21:00", "7 пара · 19:40–21:00"],
 ];
 
-function load(key, fallback) {
-  try {
-    const raw = localStorage.getItem(STORE + key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-}
+const mondayOf = (day) => addDays(day, -weekdayIndex(day));
+export const loadClasses = () => load("timetable-classes", []);
+/** Пара из файла стоит на своей дате, вписанная вручную повторяется каждую неделю. */
+export const classesOn = (classes, day) => classes
+  .filter((item) => (item.date ? item.date === day : item.dow === weekdayIndex(day)))
+  .sort((a, b) => a.start.localeCompare(b.start));
 
-function save(key, value) {
-  try { localStorage.setItem(STORE + key, JSON.stringify(value)); } catch { /* приватный режим */ }
-}
-
-function node(tag, className, text) {
-  const item = document.createElement(tag);
-  if (className) item.className = className;
-  if (text !== undefined) item.textContent = text;
-  return item;
-}
-
-function safeHref(url) {
-  if (!url) return null;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : null;
-  } catch {
-    return null;
-  }
-}
-
-function isoDate(d) {
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function addDays(iso, delta) {
-  const d = new Date(iso + "T12:00:00Z");
-  d.setUTCDate(d.getUTCDate() + delta);
-  return isoDate(d);
-}
-
-function mondayOf(iso) {
-  const d = new Date(iso + "T12:00:00Z");
-  const dow = (d.getUTCDay() + 6) % 7; // 0 = Пн .. 6 = Вс
-  d.setUTCDate(d.getUTCDate() - dow);
-  return isoDate(d);
-}
-
-function shortDayMonth(iso) {
-  return new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC", day: "numeric", month: "short" })
-    .format(new Date(iso + "T12:00:00Z")).replace(".", "");
-}
-
-function dateInTz(isoDatetime, tz) {
-  return new Intl.DateTimeFormat("sv-SE", {
-    timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit",
-  }).format(new Date(isoDatetime));
-}
-
-function timeInTz(isoDatetime, tz) {
-  return new Intl.DateTimeFormat("ru-RU", {
-    timeZone: tz, hour: "2-digit", minute: "2-digit",
-  }).format(new Date(isoDatetime));
-}
-
-export function createTimetableController({ getDashboard, getRecommendations }) {
-  const $ = (selector, root = document) => root.querySelector(selector);
-  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-
+export function createTimetableController({ getRecommendations }) {
   const state = {
     weekOffset: 0,
     filter: "all",
-    classes: load("timetable-classes", []),
+    classes: loadClasses(),
   };
 
   function persistClasses() {
     save("timetable-classes", state.classes);
+    emit("personal"); // Пары занимают время: план дня пересчитывается.
   }
 
   function currentCourses() {
-    const dash = getDashboard?.();
+    const dash = app.dashboard;
     if (!dash) return [];
     const byCourse = new Map();
     for (const mat of dash.materials || []) {
@@ -108,7 +49,7 @@ export function createTimetableController({ getDashboard, getRecommendations }) 
       if (!entry.wikiUrl && mat.url?.includes("wiki.cs.hse.ru")) entry.wikiUrl = mat.url;
     }
     for (const task of dash.tasks || []) {
-      if (task.evidence?.some((e) => e.source_id === "telegram_channels")) continue;
+      if (isStudy(task) || isDone(task)) continue;
       if (!byCourse.has(task.course)) {
         byCourse.set(task.course, { name: task.course, materials: 0, deadlines: 0, wikiUrl: null });
       }
@@ -130,10 +71,9 @@ export function createTimetableController({ getDashboard, getRecommendations }) 
   function render() {
     const grid = $("#tt-grid");
     if (!grid) return;
-    const dash = getDashboard?.();
+    const dash = app.dashboard;
     const rec = getRecommendations?.();
-    const tz = dash?.meta?.timezone || rec?.timezone || "Europe/Moscow";
-    const todayIso = dash?.plan?.date || dateInTz(new Date().toISOString(), tz);
+    const todayIso = dash?.plan?.date || dateKey();
     const baseMonday = mondayOf(todayIso);
     const weekStart = addDays(baseMonday, state.weekOffset * 7);
     const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
@@ -141,29 +81,30 @@ export function createTimetableController({ getDashboard, getRecommendations }) 
 
     const rangeLabel = $("#tt-week-range");
     if (rangeLabel) {
-      rangeLabel.textContent = `${shortDayMonth(weekDays[0])} — ${shortDayMonth(weekDays[6])}`;
+      rangeLabel.textContent = `${dayMonth(weekDays[0])} — ${dayMonth(weekDays[6])}`;
     }
 
     syncCourseDatalist();
+    $("#tt-clear").hidden = !state.classes.some((item) => item.date);
 
     // Собираем события по дням недели.
     const byDay = new Map(weekDays.map((day) => [day, []]));
 
     // 1. Повторяющиеся пары студента.
     if (state.filter === "all" || state.filter === "class") {
-      for (const cls of state.classes) {
-        const day = weekDays[cls.dow];
-        if (!day) continue;
-        byDay.get(day).push({
-          kind: "class",
-          id: cls.id,
-          sortTime: cls.start || "09:30",
-          timeLabel: cls.end ? `${cls.start}–${cls.end}` : cls.start,
-          title: cls.course,
-          subtitle: [cls.kind, cls.room].filter(Boolean).join(" · "),
-          badge: cls.kind || "Пара",
-          removable: true,
-        });
+      for (const day of weekDays) {
+        for (const cls of classesOn(state.classes, day)) {
+          byDay.get(day).push({
+            kind: "class",
+            id: cls.id,
+            sortTime: cls.start || "09:30",
+            timeLabel: cls.end && cls.end !== cls.start ? `${cls.start}–${cls.end}` : cls.start,
+            title: cls.course,
+            subtitle: cls.room || "",
+            badge: cls.kind || "Пара",
+            removable: true,
+          });
+        }
       }
     }
 
@@ -171,11 +112,11 @@ export function createTimetableController({ getDashboard, getRecommendations }) 
     if (dash && (state.filter === "all" || state.filter === "plan")) {
       const taskMap = new Map((dash.tasks || []).map((t) => [t.id, t]));
       for (const block of dash.plan?.blocks || []) {
-        const day = dateInTz(block.starts_at, tz);
+        const day = dateKey(block.starts_at);
         if (!weekSet.has(day)) continue;
         const task = taskMap.get(block.task_id);
-        if (!task) continue;
-        const startStr = timeInTz(block.starts_at, tz);
+        if (!task || isDone(task)) continue;
+        const startStr = clock(block.starts_at);
         byDay.get(day).push({
           kind: "plan",
           sortTime: startStr,
@@ -191,19 +132,16 @@ export function createTimetableController({ getDashboard, getRecommendations }) 
     // 3. Дедлайны с Вики ФКН (и SmartLMS).
     if (dash && (state.filter === "all" || state.filter === "deadline")) {
       for (const task of dash.tasks || []) {
-        if (task.evidence?.some((e) => e.source_id === "telegram_channels")) continue;
-        const day = task.due_at ? dateInTz(task.due_at, tz) : task.due_date;
-        if (!day || !weekSet.has(day)) continue;
-        const tStr = task.due_at ? timeInTz(task.due_at, tz) : "";
+        const { day, time: tStr } = deadline(task);
+        if (!day || !weekSet.has(day) || isDone(task)) continue;
         byDay.get(day).push({
           kind: "deadline",
           sortTime: tStr || "23:59",
-          timeLabel: tStr ? `до ${tStr}` : "в течение дня",
+          timeLabel: tStr ? (task.kind === "exam" ? tStr : `до ${tStr}`) : "время не указано",
           title: task.title,
           subtitle: task.course,
-          badge: "Дедлайн",
+          badge: task.due_requires_confirmation ? "Срок уточняется" : task.kind === "exam" ? "Контрольная" : "Срок",
           taskId: task.id,
-          url: task.materials?.[0] || task.evidence?.[0]?.url,
         });
       }
     }
@@ -216,9 +154,9 @@ export function createTimetableController({ getDashboard, getRecommendations }) 
         if (state.filter !== "all" && state.filter !== itemFilter) continue;
         const itemKind = isLecture ? "telegram" : "event";
 
-        const day = item.starts_at ? dateInTz(item.starts_at, tz) : item.start_date;
+        const day = item.starts_at ? dateKey(item.starts_at) : item.start_date;
         if (day && weekSet.has(day)) {
-          const tStr = item.starts_at ? timeInTz(item.starts_at, tz) : "";
+          const tStr = item.starts_at ? clock(item.starts_at) : "";
           byDay.get(day).push({
             kind: itemKind,
             sortTime: tStr || "18:00",
@@ -247,10 +185,12 @@ export function createTimetableController({ getDashboard, getRecommendations }) 
     // Рендер 7 колонок (Пн–Вс).
     grid.replaceChildren(...weekDays.map((day, idx) => {
       const col = node("section", "tt-day");
-      if (day === todayIso) col.classList.add("is-today");
+      col.classList.toggle("is-today", day === todayIso);
+      col.classList.toggle("is-past", day < todayIso);
+      col.classList.toggle("is-free", !byDay.get(day).length);
       const head = node("header", "tt-day-head");
       const titleWrap = node("div", "tt-day-title");
-      titleWrap.append(node("strong", "", DAY_NAMES[idx]), node("span", "", shortDayMonth(day)));
+      titleWrap.append(node("strong", "", DAY_NAMES[idx]), node("span", "", dayMonth(day)));
       head.append(titleWrap);
       if (day === todayIso) head.append(node("span", "tt-today-pill", "Сегодня"));
       col.append(head);
@@ -268,21 +208,24 @@ export function createTimetableController({ getDashboard, getRecommendations }) 
             const del = node("button", "tt-item-del", "×");
             del.type = "button";
             del.title = "Удалить пару";
-            del.setAttribute("aria-label", "Удалить пару");
+            del.setAttribute("aria-label", "Удалить пару: " + ev.title);
             del.addEventListener("click", () => {
-              state.classes = state.classes.filter((c) => c.id !== ev.id);
-              persistClasses();
-              render();
+              const removed = state.classes.find((c) => c.id === ev.id);
+              const change = (classes) => { state.classes = classes; persistClasses(); render(); };
+              change(state.classes.filter((c) => c.id !== ev.id));
+              toast("Пара удалена", removed.course, "info", {
+                label: "Вернуть", run: () => change([...state.classes, removed]),
+              });
             });
             top.append(del);
           }
           card.append(top);
-          const href = safeHref(ev.url);
+          const href = safeUrl(ev.url);
           if (ev.taskId) {
-            const a = node("a", "tt-item-title", ev.title);
-            a.href = "#tasks";
-            a.dataset.openTask = ev.taskId;
-            card.append(a);
+            const open = node("button", "tt-item-title", ev.title);
+            open.type = "button";
+            open.addEventListener("click", () => emit("open-task", ev.taskId));
+            card.append(open);
           } else if (href) {
             const a = node("a", "tt-item-title", ev.title);
             a.href = href;
@@ -306,12 +249,12 @@ export function createTimetableController({ getDashboard, getRecommendations }) 
       const courses = currentCourses();
       if (!courses.length) {
         coursesWrap.replaceChildren(
-          node("p", "settings-hint", "Выбери программу и группу в профиле, чтобы увидеть список текущих курсов с Вики ФКН.")
+          node("p", "settings-hint", "Курсы появятся, когда ВАСЯ прочитает страницы твоей программы.")
         );
       } else {
         coursesWrap.replaceChildren(...courses.map((c) => {
           const card = node("div", "tt-course-card");
-          const href = safeHref(c.wikiUrl);
+          const href = safeUrl(c.wikiUrl);
           if (href) {
             const a = node("a", "tt-course-name", c.name);
             a.href = href;
@@ -322,9 +265,9 @@ export function createTimetableController({ getDashboard, getRecommendations }) 
             card.append(node("strong", "tt-course-name", c.name));
           }
           const stats = [];
+          if (c.deadlines) stats.push(`сроков: ${c.deadlines}`);
           if (c.materials) stats.push(`материалов: ${c.materials}`);
-          if (c.deadlines) stats.push(`акт. дедлайнов: ${c.deadlines}`);
-          card.append(node("span", "tt-course-meta", stats.join(" · ") || "Курс Вики ФКН"));
+          card.append(node("span", "tt-course-meta", stats.join(", ") || "Страница курса"));
           return card;
         }));
       }
@@ -386,5 +329,40 @@ export function createTimetableController({ getDashboard, getRecommendations }) 
     render();
   });
 
-  return { render };
+  $("#tt-file").addEventListener("change", async (event) => {
+    const [file] = event.target.files;
+    event.target.value = "";
+    if (!file) return;
+    try {
+      if (file.size > 5_000_000) throw new Error("Файл больше 5 МБ: выбери период покороче.");
+      const found = parseCalendar(await file.text(), tz());
+      if (!found.length) throw new Error("В файле нет занятий со временем.");
+      // Новый файл заменяет прошлый: перенесённые пары не остаются на старом месте.
+      state.classes = [
+        ...state.classes.filter((item) => !item.date),
+        ...found.map((item, index) => ({ ...item, id: "ics-" + index })),
+      ];
+      persistClasses();
+      const today = app.dashboard?.plan?.date || dateKey();
+      const next = found.find((item) => item.date >= today);
+      const target = mondayOf((next || found.at(-1)).date);
+      state.weekOffset = Math.round((Date.parse(target) - Date.parse(mondayOf(today))) / (7 * 86400000));
+      $("#tt-add-details").open = false;
+      render();
+      toast("Расписание загружено", "Занятий: " + found.length + ", с " + dayMonth(found[0].date) + " по " + dayMonth(found.at(-1).date) + ".");
+    } catch (error) { toast("Файл не подошёл", error.message, "error"); }
+  });
+
+  $("#tt-clear").addEventListener("click", () => {
+    const previous = state.classes;
+    const change = (classes) => { state.classes = classes; persistClasses(); render(); };
+    change(previous.filter((item) => !item.date));
+    toast("Пары из файла удалены", "", "info", { label: "Вернуть", run: () => change(previous) });
+  });
+
+  return {
+    render,
+    reload: () => { state.classes = loadClasses(); render(); },
+    classes: () => state.classes,
+  };
 }

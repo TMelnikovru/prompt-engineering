@@ -19,7 +19,9 @@ def test_login_collects_dsba_selection_without_manual_connection_form():
         login = html.select_one("#signup-form")
         assert login.select_one('input[name="name"]')
         assert html.body["data-fake-enabled"] == "false"
-        assert {o["value"] for o in login.select('select[name="data_source"] option')} == {"live"}
+        # Кнопка примера видна, только когда сервер разрешил учебные данные.
+        assert not login.select_one("#signup-demo")
+        assert login.select_one("#signup-own")
         for name in ("program", "year", "group", "sub"):
             assert login.select_one(f'select[name="{name}"]'), name
         assert login.select_one("#signup-subject-options")
@@ -31,8 +33,7 @@ def test_login_collects_dsba_selection_without_manual_connection_form():
         assert 'data-demo-mode="true"' in api.get("/").text
     with TestClient(create_app(Settings(_env_file=None, fake_data_enabled=True))) as api:
         html = BeautifulSoup(api.get("/").text, "html.parser")
-        options = html.select('#signup-form select[name="data_source"] option')
-        assert {o["value"] for o in options} == {"fake", "live"}
+        assert html.select_one("#signup-form #signup-demo")
 
 
 def test_fake_data_is_unavailable_when_disabled():
@@ -79,8 +80,8 @@ def test_profile_migration_and_catalog_boundaries():
       import fs from 'node:fs';
       import assert from 'node:assert/strict';
       const code = fs.readFileSync(process.argv[1], 'utf8');
-      const {normalizeName, completeProfile, savedSelection, selectionFromCatalog,
-        selectedDataSource} = await import(
+      const {normalizeName, completeProfile, initials, savedSelection,
+        selectionFromCatalog, selectedDataSource} = await import(
         'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
       );
       const catalog = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -89,7 +90,10 @@ def test_profile_migration_and_catalog_boundaries():
       const choice = {source_id:'dsba:' + 'a'.repeat(32), selection};
       assert.equal(selectedDataSource(null, null, true), 'fake');
       assert.equal(completeProfile({name:old.name, data_source:'fake'}, null, true), true);
-      assert.equal(completeProfile({name:'Однослово', data_source:'fake'}, null, true), false);
+      // Имя не обязательно: группы или явного выбора достаточно.
+      assert.equal(completeProfile({name:'', data_source:'fake'}, null, true), true);
+      assert.equal(completeProfile({name:'', data_source:'own'}, null), true);
+      assert.equal(selectedDataSource({data_source:'own'}, null, true), 'own');
       // Disabled fake data: old fake profiles must pick a real group again.
       assert.equal(selectedDataSource(null, null), 'live');
       assert.equal(completeProfile({name:old.name, data_source:'fake'}, null), false);
@@ -107,7 +111,9 @@ def test_profile_migration_and_catalog_boundaries():
       const legacy = {...choice, source_id:'dsba:'+'b'.repeat(32)};
       assert.deepEqual(savedSelection(current, legacy), choice);
       assert.equal(savedSelection({...current, dsba:{}}, choice), null);
-      assert.equal(completeProfile({name:'Однослово'}, choice), false);
+      assert.equal(completeProfile({name:'Однослово'}, choice), true);
+      assert.equal(completeProfile(null, null, true), false);
+      assert.equal(initials('Иванова Анна Петровна') + initials('аня') + initials(''), 'ИАА');
       assert.deepEqual(selectionFromCatalog(catalog, {...selection, year:'1'}), selection);
       assert.equal(selectionFromCatalog(catalog, {...selection, group:'invented'}), null);
       assert.equal(selectionFromCatalog(catalog, {...selection, sub:'9'}), null);
