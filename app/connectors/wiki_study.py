@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import json
 import re
+import time
 from datetime import UTC
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
@@ -52,6 +53,10 @@ DEFAULT_GROUPS_BY_PROGRAM_YEAR: dict[tuple[str, int], list[str]] = {
     ("compds", 1): ["261", "262", "263"],
     ("eda", 1): ["261", "262", "263", "264", "265", "266"],
 }
+
+
+PAGE_CACHE_SECONDS = 240
+MAX_CACHED_PAGES = 200
 
 
 class WikiStudyError(Exception):
@@ -115,7 +120,8 @@ class WikiCatalog(BaseModel):
 class WikiStudyBatch(BaseModel):
     records: list[DocumentRecord] = Field(default_factory=list)
     errors: list[dict[str, str]] = Field(default_factory=list)
-    complete_kinds: set[str] = Field(default_factory=set)
+    # Курсы, страницы которых не открылись: их прежние записи остаются в силе.
+    failed_subjects: dict[str, str] = Field(default_factory=dict)
     has_more: bool = False
 
 
@@ -226,9 +232,13 @@ def parse_wiki_catalog_html(html: str, base_url: str) -> WikiCatalog:
 
 
 class WikiStudyConnector:
-    def __init__(self, settings: Settings):
+    def __init__(
+        self, settings: Settings, page_cache: dict[str, tuple[float, str, str]] | None = None
+    ):
         self.settings = settings
         self.base = _wiki_base(settings)
+        # Соседние группы читают одни и те же страницы, поэтому сервис передаёт общий кеш.
+        self.page_cache = {} if page_cache is None else page_cache
         self.client = httpx.AsyncClient(
             timeout=settings.wiki_request_timeout,
             follow_redirects=False,
@@ -273,6 +283,16 @@ class WikiStudyConnector:
         url = self.base + quote(resolved_title.replace(" ", "_"), safe="/():")
         return html, url
 
+    async def _page(self, page_title: str) -> tuple[str, str]:
+        cached = self.page_cache.get(page_title)
+        if cached and time.monotonic() - cached[0] < PAGE_CACHE_SECONDS:
+            return cached[1], cached[2]
+        html, url = await self._fetch_rendered_html(page_title)
+        if len(self.page_cache) >= MAX_CACHED_PAGES:
+            self.page_cache.pop(min(self.page_cache, key=lambda key: self.page_cache[key][0]))
+        self.page_cache[page_title] = (time.monotonic(), html, url)
+        return html, url
+
     async def catalog(self) -> WikiCatalog:
         html, _ = await self._fetch_rendered_html("Wiki ФКН")
         return parse_wiki_catalog_html(html, self.base)
@@ -313,10 +333,11 @@ class WikiStudyConnector:
                 return [], None
             async with sem:
                 try:
-                    html, url = await self._fetch_rendered_html(page_title)
+                    html, url = await self._page(page_title)
                 except WikiStudyError as exc:
-                    return [], {"title": course_name, "code": exc.code}
-            recs = parse_course_page_html(
+                    return [], {"title": course_name, "code": exc.code, "subject_id": sid}
+            recs = await asyncio.to_thread(
+                parse_course_page_html,
                 html,
                 course_name=course_name,
                 subject_id=sid,
@@ -336,9 +357,8 @@ class WikiStudyConnector:
         for recs, err in results:
             batch.records.extend(recs)
             if err:
+                batch.failed_subjects[err.pop("subject_id")] = err["title"]
                 batch.errors.append(err)
-        if not batch.errors:
-            batch.complete_kinds = {"deadline", "material", "grading"}
         return batch
 
 

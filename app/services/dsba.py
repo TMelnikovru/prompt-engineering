@@ -1,3 +1,4 @@
+import time
 from datetime import UTC, timedelta
 
 from sqlalchemy import func, select, update
@@ -9,6 +10,20 @@ from app.connectors.dsba import DsbaConnector, DsbaError, DsbaSelection
 from app.db.models import DocumentVersion, IngestionRun, IngestionSource, SourceDocument
 from app.db.session import Database
 from app.services.ingestion import ingestion_lock, store_page
+
+CATALOG_TTL_SECONDS = 900
+_CATALOG_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+async def get_dsba_catalog(settings: Settings) -> dict:
+    """Каталог меняется раз в модуль: не запрашиваем его у dsba.online на каждого гостя."""
+    cached = _CATALOG_CACHE.get(settings.dsba_base_url)
+    if cached and time.monotonic() - cached[0] < CATALOG_TTL_SECONDS:
+        return cached[1]
+    async with DsbaConnector(settings) as connector:
+        catalog = await connector.catalog()
+    _CATALOG_CACHE[settings.dsba_base_url] = (time.monotonic(), catalog)
+    return catalog
 
 
 def run_result(run: IngestionRun, source_id: str, cached: bool = False) -> dict:
@@ -198,6 +213,7 @@ async def dsba_tasks(database: Database, source_id: str, kind: str = "dsba") -> 
                     id=str(doc.id),
                     title=facts["title"],
                     course=facts["course"],
+                    kind=facts.get("event") or "assignment",
                     priority="medium",
                     due_at=facts.get("due_at"),
                     due_date=facts.get("due_date"),

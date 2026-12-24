@@ -7,7 +7,12 @@ from pydantic import ValidationError
 
 from app.config import Settings
 from app.connectors.smartlms import SmartLmsError
-from app.connectors.smartlms_calendar import fetch_calendar, parse_ics
+from app.connectors.smartlms_calendar import (
+    deadline_title,
+    fetch_calendar,
+    is_smartlms_noise,
+    parse_ics,
+)
 from app.services.source_catalog import source_error_message
 
 NOW = datetime(2026, 11, 11, 9, 0, tzinfo=UTC)
@@ -126,3 +131,10 @@ def test_calendar_url_must_point_to_smartlms_and_stays_secret():
     with pytest.raises(ValidationError):
         Settings(_env_file=None, smartlms_calendar_url=URL.replace("https", "http"))
     assert "secret" not in repr(settings())
+
+
+def test_closing_of_a_test_is_a_deadline_and_reading_is_not():
+    assert is_smartlms_noise("Тест 2 открывается")
+    assert is_smartlms_noise("Reading closes")
+    assert not is_smartlms_noise("Контрольный тест 2 закрывается")
+    assert deadline_title("Контрольный тест 2 закрывается") == "Контрольный тест 2"

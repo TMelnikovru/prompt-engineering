@@ -18,7 +18,7 @@ from app.connectors.telegram_public import (
 )
 from app.db.session import Database
 from app.services.ingestion import store_page
-from app.services.telegram_bot import process_updates, reminders_due, send_reminders
+from app.services.telegram_bot import process_updates, reminders_due, reply, send_reminders
 
 MSK = ZoneInfo("Europe/Moscow")
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
@@ -143,6 +143,21 @@ class FakeApi:
     async def send_message(self, chat_id, text):
         self.sent.append((chat_id, text))
         return {}
+
+
+def test_blocked_bot_does_not_stop_replies_to_others():
+    class Blocked:
+        code = "telegram_bot_http_403"
+
+        async def send_message(self, chat_id, text):
+            raise BotError(self.code)
+
+    api = Blocked()
+    assert asyncio.run(reply(api, 1, "привет")) is False
+    # Временный сбой, наоборот, должен повториться.
+    api.code = "telegram_bot_network_error"
+    with pytest.raises(BotError):
+        asyncio.run(reply(api, 1, "привет"))
 
 
 @pytest.mark.integration

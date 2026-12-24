@@ -39,6 +39,10 @@ class Task(BaseModel):
     id: str
     title: str
     course: str
+    kind: Literal["assignment", "exam", "study"] = Field(
+        default="assignment",
+        description="exam — контрольная, коллоквиум или экзамен; study — совет без срока.",
+    )
     status: Literal["todo", "done"] = "todo"
     priority: Literal["high", "medium", "low"]
     due_at: AwareDatetime | None = Field(
@@ -55,7 +59,10 @@ class Task(BaseModel):
     previous_due_at: AwareDatetime | None = None
     previous_due_date: date | None = None
     watcher_item_id: str | None = None
-    watcher_action: Literal["add_task", "update_deadline"] | None = None
+    watcher_action: Literal["add_task", "update_deadline", "cancel_task"] | None = None
+    possibly_cancelled: bool = Field(
+        default=False, description="В чате написали об отмене; источник курса её не подтвердил."
+    )
 
     @model_validator(mode="after")
     def one_deadline_representation(self) -> "Task":
@@ -97,6 +104,19 @@ class Material(BaseModel):
     source_id: str
     url: str
     fetched_at: AwareDatetime
+
+
+class GradeFormula(BaseModel):
+    formula: str
+    quote: str = Field(description="Строка страницы курса, из которой взята формула.")
+    heading: str = ""
+
+
+class CourseGrading(BaseModel):
+    course: str
+    url: str
+    fetched_at: AwareDatetime
+    formulas: list[GradeFormula]
 
 
 class Dashboard(BaseModel):

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import secrets
 import time
 from datetime import UTC, date, datetime, timedelta
@@ -26,6 +27,7 @@ from app.api.schemas import Dashboard, Evidence, Source, Task
 from app.config import Settings
 from app.services.dsba import task_sort_key
 
+logger = logging.getLogger(__name__)
 CLASSROOM_SCOPES: tuple[str, ...] = (
     "https://www.googleapis.com/auth/classroom.courses.readonly",
     "https://www.googleapis.com/auth/classroom.coursework.me.readonly",
@@ -34,6 +36,8 @@ CLASSROOM_SCOPES: tuple[str, ...] = (
 TOKENS_FILENAME = "google_classroom_tokens.json"
 CACHE_FILENAME = "google_classroom.json"
 OAUTH_STATE_TTL_SECONDS = 600
+STALE_AFTER = timedelta(hours=2)
+MAX_LIST_PAGES = 10
 
 _PENDING_STATES: dict[str, float] = {}
 _SYNC_LOCK = asyncio.Lock()
@@ -70,6 +74,7 @@ class ClassroomCache(BaseModel):
     tasks: list[Task] = Field(default_factory=list)
     last_synced_at: datetime | None = None
     last_error: str | None = None
+    partial: bool = Field(default=False, description="Часть курсов не ответила.")
 
 
 def is_classroom_configured(settings: Settings) -> bool:
@@ -100,12 +105,23 @@ def load_classroom_tokens(settings: Settings) -> ClassroomTokens | None:
 
 def save_classroom_tokens(settings: Settings, tokens: ClassroomTokens) -> None:
     if not settings.local_persistence:
-        return
+        raise ClassroomError(
+            "classroom_storage_disabled",
+            "Вход не сохранится: на сервере выключено хранение данных (HSE_LOCAL_PERSISTENCE).",
+        )
     target = _tokens_path(settings)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(tokens.model_dump(mode="json"), ensure_ascii=False), encoding="utf-8")
-    tmp.replace(target)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(
+            json.dumps(tokens.model_dump(mode="json"), ensure_ascii=False), encoding="utf-8"
+        )
+        tmp.replace(target)
+    except OSError as exc:
+        logger.error("Токен Google Classroom не сохранён: %s", exc.strerror)
+        raise ClassroomError(
+            "classroom_storage_failed", "Сервер не смог сохранить вход в Google Classroom."
+        ) from None
 
 
 def load_classroom_cache(settings: Settings) -> ClassroomCache:
@@ -122,13 +138,54 @@ def save_classroom_cache(settings: Settings, cache: ClassroomCache) -> None:
     if not settings.local_persistence:
         return
     target = _cache_path(settings)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(
-        json.dumps(cache.model_dump(mode="json"), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    tmp.replace(target)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(
+            json.dumps(cache.model_dump(mode="json"), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        tmp.replace(target)
+    except OSError as exc:
+        logger.error("Задания Google Classroom не сохранены: %s", exc.strerror)
+
+
+def _json_object(response: httpx.Response) -> dict[str, Any]:
+    """Прокси и страницы входа отвечают HTML с кодом 200: это ошибка, а не пустой список."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise ClassroomError("classroom_invalid_response", "Google прислал непонятный ответ.")
+    return body
+
+
+async def _list_all(
+    client: httpx.AsyncClient, url: str, key: str, headers: dict, params: dict
+) -> list[dict[str, Any]]:
+    """Читает список целиком: у активного курса заданий больше, чем на одной странице."""
+    items: list[dict[str, Any]] = []
+    token = ""
+    for _ in range(MAX_LIST_PAGES):
+        response = await client.get(
+            url, headers=headers, params={**params, **({"pageToken": token} if token else {})}
+        )
+        if response.status_code == 401:
+            raise ClassroomError(
+                "classroom_token_expired", "Доступ Google Classroom истёк. Войди заново."
+            )
+        if response.status_code != 200:
+            raise ClassroomError(
+                f"classroom_api_http_{response.status_code}",
+                f"Google Classroom ответил ошибкой HTTP {response.status_code}.",
+            )
+        body = _json_object(response)
+        items += [item for item in body.get(key) or [] if isinstance(item, dict)]
+        token = str(body.get("nextPageToken") or "")
+        if not token:
+            break
+    return items
 
 
 def disconnect_classroom(settings: Settings) -> None:
@@ -207,7 +264,7 @@ async def exchange_code_for_tokens(
             f"classroom_oauth_http_{resp.status_code}",
             "Google отклонил код авторизации. Попробуй войти ещё раз.",
         )
-    body = resp.json()
+    body = _json_object(resp)
     access_token = str(body.get("access_token") or "").strip()
     if not access_token:
         raise ClassroomError("classroom_oauth_invalid", "Google не вернул access_token.")
@@ -249,7 +306,7 @@ async def _ensure_access_token(settings: Settings, client: httpx.AsyncClient) ->
             "classroom_token_expired",
             "Токен Google Classroom истёк. Подключи Google Classroom заново.",
         )
-    body = resp.json()
+    body = _json_object(resp)
     new_token = str(body.get("access_token") or "").strip()
     if not new_token:
         raise ClassroomError("classroom_token_expired", "Не удалось обновить токен Google.")
@@ -375,23 +432,13 @@ async def sync_google_classroom(settings: Settings) -> dict[str, Any]:
                 access_token = await _ensure_access_token(settings, client)
                 headers = {"Authorization": f"Bearer {access_token}"}
 
-                courses_resp = await client.get(
+                raw_courses = await _list_all(
+                    client,
                     f"{base}/courses",
-                    headers=headers,
-                    params={"courseStates": "ACTIVE", "pageSize": 50},
+                    "courses",
+                    headers,
+                    {"courseStates": "ACTIVE", "pageSize": 50},
                 )
-                if courses_resp.status_code == 401:
-                    raise ClassroomError(
-                        "classroom_token_expired",
-                        "Доступ Google Classroom истёк. Войди заново.",
-                    )
-                if courses_resp.status_code != 200:
-                    raise ClassroomError(
-                        f"classroom_api_http_{courses_resp.status_code}",
-                        f"Google Classroom API вернул HTTP {courses_resp.status_code}.",
-                    )
-
-                raw_courses = courses_resp.json().get("courses") or []
                 courses = [
                     ClassroomCourseSummary(
                         id=str(c["id"]),
@@ -400,42 +447,67 @@ async def sync_google_classroom(settings: Settings) -> dict[str, Any]:
                         alternate_link=c.get("alternateLink"),
                     )
                     for c in raw_courses
-                    if isinstance(c, dict) and c.get("id")
+                    if c.get("id")
                 ]
 
                 cutoff_day = (now.astimezone(zone) - timedelta(days=1)).date()
                 tasks: list[Task] = []
 
+                previous = {task.id: task for task in cache.tasks}
+                failed: list[str] = []
                 for course in courses:
-                    cw_resp = await client.get(
-                        f"{base}/courses/{course.id}/courseWork",
-                        headers=headers,
-                        params={"courseWorkStates": "PUBLISHED", "pageSize": 50},
-                    )
-                    if cw_resp.status_code != 200:
+                    course_url = f"{base}/courses/{course.id}/courseWork"
+                    prefix = f"gclass:{course.id}:"
+                    try:
+                        works = await _list_all(
+                            client,
+                            course_url,
+                            "courseWork",
+                            headers,
+                            {"courseWorkStates": "PUBLISHED", "pageSize": 50},
+                        )
+                    except ClassroomError as exc:
+                        if exc.code == "classroom_token_expired":
+                            raise
+                        # Курс не ответил: оставляем его прошлые задания, остальные читаем дальше.
+                        failed.append(course.name)
+                        tasks += [
+                            task
+                            for task in cache.tasks
+                            if (task.evidence[0].external_id or "").startswith(prefix)
+                        ]
                         continue
-                    works = cw_resp.json().get("courseWork") or []
                     if not works:
                         continue
 
-                    sub_resp = await client.get(
-                        f"{base}/courses/{course.id}/courseWork/-/studentSubmissions",
-                        headers=headers,
-                        params={"userId": "me", "pageSize": 100},
-                    )
-                    sub_states: dict[str, str] = {}
-                    if sub_resp.status_code == 200:
-                        for sub in sub_resp.json().get("studentSubmissions") or []:
-                            if isinstance(sub, dict) and sub.get("courseWorkId"):
-                                sub_states[str(sub["courseWorkId"])] = str(sub.get("state") or "")
+                    sub_states: dict[str, str] | None = None
+                    try:
+                        submissions = await _list_all(
+                            client,
+                            f"{course_url}/-/studentSubmissions",
+                            "studentSubmissions",
+                            headers,
+                            {"userId": "me", "pageSize": 100},
+                        )
+                        sub_states = {
+                            str(sub["courseWorkId"]): str(sub.get("state") or "")
+                            for sub in submissions
+                            if sub.get("courseWorkId")
+                        }
+                    except ClassroomError as exc:
+                        if exc.code == "classroom_token_expired":
+                            raise
+                        failed.append(f"{course.name} (сдачи)")
 
                     for work in works:
-                        if not isinstance(work, dict):
-                            continue
                         work_id = str(work.get("id") or "")
-                        task = coursework_to_task(course, work, sub_states.get(work_id), zone, now)
+                        state = (sub_states or {}).get(work_id)
+                        task = coursework_to_task(course, work, state, zone, now)
                         if task is None:
                             continue
+                        if sub_states is None and task.id in previous:
+                            # Сдачи не прочитались: сданное вчера не становится несданным.
+                            task.status = previous[task.id].status
                         task_day = (
                             task.due_at.astimezone(zone).date() if task.due_at else task.due_date
                         )
@@ -448,25 +520,29 @@ async def sync_google_classroom(settings: Settings) -> dict[str, Any]:
                 courses=courses,
                 tasks=tasks,
                 last_synced_at=now,
-                last_error=None,
+                last_error=("Прочитано не всё: " + ", ".join(failed[:4]) + "." if failed else None),
+                partial=bool(failed),
             )
             save_classroom_cache(settings, updated_cache)
             return {
-                "status": "connected",
+                "status": "partial" if failed else "connected",
                 "courses_count": len(courses),
                 "tasks_count": len(tasks),
                 "last_synced_at": now.isoformat(),
             }
         except ClassroomError as exc:
             cache.last_error = exc.message
+            cache.partial = False
             save_classroom_cache(settings, cache)
             raise
         except httpx.TimeoutException:
             cache.last_error = "Google Classroom не ответил вовремя."
+            cache.partial = False
             save_classroom_cache(settings, cache)
             raise ClassroomError("classroom_timeout", cache.last_error) from None
         except httpx.HTTPError:
             cache.last_error = "Не удалось связаться с Google Classroom."
+            cache.partial = False
             save_classroom_cache(settings, cache)
             raise ClassroomError("classroom_network_error", cache.last_error) from None
 
@@ -496,8 +572,13 @@ def apply_classroom_to_dashboard(dashboard: Dashboard, settings: Settings) -> in
     connected = tokens is not None
 
     status: str = "not_connected"
-    if connected:
-        status = "error" if cache.last_error and not cache.tasks else "connected"
+    if connected and cache.last_synced_at is None:
+        status = "error" if cache.last_error else "syncing"
+    elif connected and cache.partial:
+        status = "partial"
+    elif connected:
+        overdue = clock.now(UTC) - cache.last_synced_at > STALE_AFTER
+        status = "stale" if cache.last_error or overdue else "connected"
     elif cache.tasks:
         status = "stale"
 
@@ -514,7 +595,7 @@ def apply_classroom_to_dashboard(dashboard: Dashboard, settings: Settings) -> in
                 description=desc,
                 status=status,  # type: ignore[arg-type]
                 last_synced_at=cache.last_synced_at,
-                error_message=cache.last_error if status == "error" else None,
+                error_message=cache.last_error,
             )
             break
 

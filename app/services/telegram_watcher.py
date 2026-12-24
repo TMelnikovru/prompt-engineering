@@ -11,7 +11,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
+import threading
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -33,9 +35,18 @@ from app.connectors.telegram import (
     telegram_client,
     telegram_error,
 )
-from app.connectors.wiki_study import parse_wiki_deadline
+from app.connectors.wiki_dates import find_dates
 from app.db.session import Database
 from app.services.dsba import task_sort_key
+from app.services.reconcile import (
+    course_bucket,
+    due_day,
+    merge_task,
+    normalize_text,
+    same_course,
+    work_kinds,
+    work_numbers,
+)
 from app.services.wiki_study import wiki_study_snapshot
 
 WATCHER_FILENAME = "telegram_watcher.json"
@@ -44,7 +55,31 @@ MAX_PROCESSED_HASHES = 2000
 MAX_BATCH_MESSAGES = 25
 MAX_BATCH_CHARS = 28000
 
+MAX_DUE_PAST_DAYS = 60
+MAX_DUE_AHEAD_DAYS = 400
+UNDATED_ITEM_LIFETIME = timedelta(days=21)
+
+logger = logging.getLogger(__name__)
 _WATCHER_LOCK = asyncio.Lock()
+# Кнопки «Отклонить» работают в потоках, поэтому файл состояния защищает обычная блокировка.
+_STATE_LOCK = threading.Lock()
+_WEEKDAY_NAMES = (
+    "понедельник",
+    "вторник",
+    "среда",
+    "четверг",
+    "пятница",
+    "суббота",
+    "воскресенье",
+)
+_WEEKDAYS = [name[:3] for name in _WEEKDAY_NAMES]
+_RE_DATE_CUE = re.compile(
+    r"(?:\b(?:до|на|к|с|by|until|till|to|from|сдать|сдача)|дедлайн\w*|deadline|срок\w*)[\s:—–-]*$",
+    re.I,
+)
+_RE_WEEKDAY = re.compile(
+    r"\b(?:в|во|на|до|к)\s+(понедельник|вторник|сред[уы]|четверг|пятниц[уы]|суббот[уы]|воскресень[ея])"
+)
 
 # Локальный префильтр: пропускаем в Gemini только потенциально учебные сообщения.
 _RE_STUDY_KEYWORDS = re.compile(
@@ -85,21 +120,6 @@ _RE_NEW_TASK_HINT = re.compile(
     r"(?:контест|contest|дз|домашк|домашн|homework|\bhw\b|лаб|\blab\b|кр\b|контрольн|коллокв|экзамен|\bcw\b)",
     re.IGNORECASE,
 )
-
-# Синонимы предметов ВШЭ / ФКН для сопоставления переносов сроков с задачами из Вики.
-_COURSE_ALIASES: dict[str, tuple[str, ...]] = {
-    "cpp": ("c++", "с++", "cpp", "плюсы", "плюсам", "плюсов", "оип", "программирование на c++"),
-    "dm": ("дм", "dm", "дискретка", "дискретке", "дискретной", "дискретная математика", "discrete"),
-    "calc": ("матан", "матану", "матанализ", "calculus", "мат. анализ", "математический анализ"),
-    "laag": ("линал", "линалу", "laag", "линейная алгебра", "linear algebra", "алгебра"),
-    "algo": ("аисд", "алгосы", "алгосам", "алгоритмы", "algorithms", "ads"),
-    "python": ("питон", "python", "пайтон"),
-    "prob": ("тервер", "тв", "теория вероятностей", "probability", "статистика", "матстат"),
-    "ml": ("мо", "ml", "машинное обучение", "machine learning"),
-    "econ": ("эконом", "экономика", "economics"),
-    "hist": ("история", "history"),
-    "english": ("англ", "английский", "english"),
-}
 
 _GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "OBJECT",
@@ -149,6 +169,11 @@ class WatchedMessage(BaseModel):
     url: str | None = None
     links: list[dict[str, str]] = Field(default_factory=list)
     content_hash: str = ""
+
+    @property
+    def key(self) -> str:
+        """Номер сообщения уникален только внутри чата."""
+        return f"{self.chat_id}:{self.message_id}"
 
     def fingerprint(self) -> str:
         if self.content_hash:
@@ -267,38 +292,26 @@ def save_watcher_state(settings: Settings, state: WatcherState) -> None:
             encoding="utf-8",
         )
         tmp.replace(target)
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.error("Находки Telegram не сохранены на диск: %s", exc.strerror)
 
 
 def _is_safe_http_url(url: str | None) -> str | None:
     if not url or not isinstance(url, str):
         return None
     cleaned = url.strip()
-    parsed = urlsplit(cleaned)
-    if parsed.scheme in {"http", "https"} and parsed.hostname:
-        return cleaned
-    return None
-
-
-def _normalize_text(value: str) -> str:
-    return re.sub(r"\s+", " ", (value or "").lower().replace("ё", "е")).strip()
-
-
-def _course_bucket(text: str) -> str | None:
-    low = _normalize_text(text)
-    for bucket, aliases in _COURSE_ALIASES.items():
-        for alias in aliases:
-            if len(alias) <= 3:
-                if re.search(rf"(?<![a-zа-я0-9]){re.escape(alias)}(?![a-zа-я0-9])", low):
-                    return bucket
-            elif alias in low:
-                return bucket
+    try:
+        parsed = urlsplit(cleaned)
+        if parsed.scheme in {"http", "https"} and parsed.hostname:
+            return cleaned
+    except ValueError:
+        # «http://[курс» — не ссылка, но и не повод прервать разбор остальных сообщений.
+        pass
     return None
 
 
 def _extract_tokens(text: str) -> set[str]:
-    low = _normalize_text(text)
+    low = normalize_text(text)
     raw = re.findall(r"[a-zа-я0-9+#]{2,}", low)
     stop = {
         "по",
@@ -323,10 +336,6 @@ def _extract_tokens(text: str) -> set[str]:
     return {tok for tok in raw if tok not in stop}
 
 
-def _extract_numbers(text: str) -> set[str]:
-    return set(re.findall(r"\b\d{1,3}\b", text or ""))
-
-
 def is_study_relevant_message(
     message: WatchedMessage, known_courses: list[str] | None = None
 ) -> bool:
@@ -341,7 +350,7 @@ def is_study_relevant_message(
     if _RE_STUDY_KEYWORDS.search(text):
         return True
     if known_courses:
-        low = _normalize_text(text)
+        low = normalize_text(text)
         has_date_or_action = bool(
             re.search(
                 r"\d{1,2}[./]\d{1,2}|\b(?:завтра|послезавтра|сегодня|понедельник|вторник|сред[ау]|четверг|пятниц[ау]|суббот[ау]|воскресень[ея])\b",
@@ -350,11 +359,11 @@ def is_study_relevant_message(
         )
         if has_date_or_action:
             for course in known_courses:
-                c_norm = _normalize_text(course)
+                c_norm = normalize_text(course)
                 if len(c_norm) >= 4 and c_norm in low:
                     return True
-                bucket = _course_bucket(course)
-                if bucket and _course_bucket(text) == bucket:
+                bucket = course_bucket(course)
+                if bucket and course_bucket(text) == bucket:
                     return True
     return False
 
@@ -370,7 +379,7 @@ def _parse_iso_due(
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=zone)
             return dt.astimezone(zone), None
-        except ValueError:
+        except (ValueError, OverflowError):
             pass
     if raw_due_date and isinstance(raw_due_date, str):
         cleaned = raw_due_date.strip()[:10]
@@ -381,22 +390,50 @@ def _parse_iso_due(
     return None, None
 
 
+def _published(message: WatchedMessage, fallback: datetime, zone: ZoneInfo) -> datetime:
+    try:
+        moment = datetime.fromisoformat(message.published_at.replace("Z", "+00:00"))
+    except ValueError:
+        return fallback.astimezone(zone)
+    return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).astimezone(zone)
+
+
+def _message_due(text: str, base: datetime, zone: ZoneInfo) -> tuple[datetime | None, date | None]:
+    """Срок из текста сообщения. «Завтра» считаем от дня отправки, а не от дня чтения."""
+    year = base.year if base.month >= 8 else base.year - 1
+    academic_year = f"{year}/{year + 1}"
+    strict = {item.start for item in find_dates(text, academic_year, zone)}
+    # «15.12» без года — дата только рядом со словом о сроке, иначе это может быть номер или балл.
+    found = [
+        item
+        for item in find_dates(text, academic_year, zone, loose=True)
+        if item.start in strict or _RE_DATE_CUE.search(text[: item.start])
+    ]
+    # «Перенесли с 12 на 18 декабря»: новый срок стоит после «на» или «до».
+    for item in found:
+        if re.search(r"\b(?:на|до|to|until|till)\s*$", text[: item.start], re.I):
+            return item.at, item.on
+    if found:
+        last = found[-1] if _RE_POSTPONE_HINT.search(text) else found[0]
+        return last.at, last.on
+    low = normalize_text(text)
+    if "послезавтра" in low:
+        return None, base.date() + timedelta(days=2)
+    if "завтра" in low:
+        return None, base.date() + timedelta(days=1)
+    if weekday := _RE_WEEKDAY.search(low):
+        number = _WEEKDAYS.index(weekday.group(1)[:3])
+        return None, base.date() + timedelta(days=(number - base.weekday() - 1) % 7 + 1)
+    return None, None
+
+
 def _build_gemini_prompt(
     messages: list[WatchedMessage],
     existing_tasks: list[Task],
     now: datetime,
     tz_name: str,
 ) -> str:
-    weekday_ru = [
-        "понедельник",
-        "вторник",
-        "среда",
-        "четверг",
-        "пятница",
-        "суббота",
-        "воскресенье",
-    ][now.weekday()]
-
+    zone = ZoneInfo(tz_name)
     tasks_payload = [
         {
             "id": t.id,
@@ -410,10 +447,11 @@ def _build_gemini_prompt(
 
     messages_payload = [
         {
-            "message_id": m.message_id,
+            "message_id": m.key,
             "chat_name": m.chat_name,
             "sender": m.sender,
-            "published_at": m.published_at,
+            "published_at": _published(m, now, zone).isoformat(),
+            "published_weekday_ru": _WEEKDAY_NAMES[_published(m, now, zone).weekday()],
             "text": m.text[:2500],
             "links": m.links[:10],
         }
@@ -423,7 +461,7 @@ def _build_gemini_prompt(
     return json.dumps(
         {
             "current_datetime": now.isoformat(),
-            "current_weekday_ru": weekday_ru,
+            "current_weekday_ru": _WEEKDAY_NAMES[now.weekday()],
             "timezone": tz_name,
             "existing_tasks": tasks_payload,
             "telegram_messages": messages_payload,
@@ -454,15 +492,18 @@ _GEMINI_SYSTEM_INSTRUCTION = (
     "   - add_material: важная новая ссылка на конспект, слайды, таблицу оценок, "
     "условия задач или репозиторий курса "
     "(только если есть конкретный HTTP(S) URL и это не дублирует add_task).\n"
-    "4. СРОКИ: используй current_datetime и current_weekday_ru для расшифровки относительных дат "
-    "(«завтра», «в пятницу», «на неделю вперёд»). "
+    "4. СРОКИ: относительные даты («завтра», «в пятницу», «на неделю вперёд») считай от "
+    "published_at и published_weekday_ru самого сообщения, а не от current_datetime. "
+    "При переносе «с 12 на 18 декабря» новый срок — 18 декабря. "
+    "Если новый срок неясен, оставь due_at и due_date пустыми. "
     "Если указано точное время (например, 23:59 или 18:00), заполни due_at в формате ISO 8601 "
     "с часовым поясом (например 2026-12-15T23:59:00+03:00), а due_date оставь null. "
     "Если указана ТОЛЬКО дата без времени — заполни due_date (YYYY-MM-DD), "
     "а due_at оставь null. "
     "НЕ выдумывай время 23:59, если время не написано в сообщении!\n"
-    "5. evidence_quote — короткая дословная цитата из текста сообщения "
-    "(до 220 символов), подтверждающая факт.\n"
+    "5. evidence_quote — непрерывный отрывок из текста сообщения, скопированный дословно "
+    "(до 220 символов). Находка с неточной цитатой будет отброшена. "
+    "Ссылки бери только из сообщения. message_id копируй целиком.\n"
     "6. Пиши course, title и reason кратко и понятно по-русски "
     "(названия курсов согласуй с existing_tasks, если курс уже есть).\n"
     "7. Если в сообщениях нет реальных новых заданий, переносов, отмен или важных материалов — "
@@ -544,7 +585,7 @@ async def extract_actions_with_gemini(
                     "gemini_invalid_output", "Gemini API вернул некорректный JSON."
                 ) from None
 
-            valid_ids = {m.message_id for m in chunk}
+            by_key = {m.key: m for m in chunk}
             for raw_item in parsed.get("items") or []:
                 if not isinstance(raw_item, dict):
                     continue
@@ -552,21 +593,36 @@ async def extract_actions_with_gemini(
                     action = ExtractedAction.model_validate(raw_item)
                 except ValidationError:
                     continue
-                if action.message_id not in valid_ids:
+                message = by_key.get(action.message_id)
+                if message is None or not action.title.strip():
                     continue
-                if not action.evidence_quote.strip() or not action.title.strip():
+                if not _is_supported(action, message):
+                    logger.info("Находка без точной цитаты отброшена: %s", action.message_id)
                     continue
                 extracted.append(action)
 
     return extracted
 
 
+def _is_supported(action: ExtractedAction, message: WatchedMessage) -> bool:
+    """Модель могла придумать факт: цитата обязана дословно быть в сообщении."""
+    quote = normalize_text(action.evidence_quote).strip(" .…")
+    return len(quote) >= 3 and quote in normalize_text(message.text)
+
+
+def _own_urls(message: WatchedMessage) -> list[str]:
+    links = [link.get("url") for link in message.links]
+    found = re.findall(r"https?://[^\s<>()\"']+", message.text)
+    urls = [_is_safe_http_url(url) for url in [*links, *(u.rstrip(".,;:!?)") for u in found)]]
+    return list(dict.fromkeys(url for url in urls if url))
+
+
 def _guess_course_from_text(text: str, chat_name: str, existing_tasks: list[Task]) -> str:
     combined = f"{chat_name} {text}"
-    bucket = _course_bucket(combined)
+    bucket = course_bucket(combined)
     if bucket:
         for task in existing_tasks:
-            if _course_bucket(task.course) == bucket:
+            if course_bucket(task.course) == bucket:
                 return task.course
         defaults = {
             "cpp": "C++",
@@ -593,23 +649,16 @@ def extract_actions_heuristic(
 ) -> list[ExtractedAction]:
     """Запасной локальный экстрактор без API-ключа: ловит явные контесты, ДЗ и переносы сроков."""
     zone = ZoneInfo(settings.timezone)
-    academic_year = f"{now.year}/{now.year + 1}" if now.month >= 8 else f"{now.year - 1}/{now.year}"
     actions: list[ExtractedAction] = []
 
     for msg in messages:
         text = msg.text.strip()
         if not text:
             continue
-        due_at, due_date, _ = parse_wiki_deadline(text, academic_year, zone)
-        if due_at is None and due_date is None:
-            low = _normalize_text(text)
-            if "послезавтра" in low:
-                due_date = now.date() + timedelta(days=2)
-            elif "завтра" in low:
-                due_date = now.date() + timedelta(days=1)
+        due_at, due_date = _message_due(text, _published(msg, now, zone), zone)
 
         course = _guess_course_from_text(text, msg.chat_name, existing_tasks)
-        urls = [u for link in msg.links if (u := _is_safe_http_url(link.get("url")))]
+        urls = _own_urls(msg)
         quote = re.sub(r"\s+", " ", text)[:200]
 
         if _RE_CANCEL_HINT.search(text):
@@ -617,7 +666,7 @@ def extract_actions_heuristic(
             actions.append(
                 ExtractedAction(
                     action="cancel_task",
-                    message_id=msg.message_id,
+                    message_id=msg.key,
                     course=matched.course if matched else course,
                     title=matched.title if matched else text.splitlines()[0][:80],
                     target_task_id=matched.id if matched else None,
@@ -633,7 +682,7 @@ def extract_actions_heuristic(
             actions.append(
                 ExtractedAction(
                     action="update_deadline",
-                    message_id=msg.message_id,
+                    message_id=msg.key,
                     course=matched.course if matched else course,
                     title=matched.title if matched else text.splitlines()[0][:80],
                     priority="high",
@@ -655,7 +704,7 @@ def extract_actions_heuristic(
             actions.append(
                 ExtractedAction(
                     action="add_task",
-                    message_id=msg.message_id,
+                    message_id=msg.key,
                     course=course,
                     title=first_line,
                     priority="high" if due_at or due_date else "medium",
@@ -673,7 +722,7 @@ def extract_actions_heuristic(
             actions.append(
                 ExtractedAction(
                     action="add_material",
-                    message_id=msg.message_id,
+                    message_id=msg.key,
                     course=course,
                     title=first_line or "Материал из Telegram",
                     url=study_links[0],
@@ -690,7 +739,7 @@ def _item_id(action: ExtractedAction, message: WatchedMessage) -> str:
             "action": action.action,
             "chat_id": message.chat_id,
             "message_id": message.message_id,
-            "target": action.target_task_id or _normalize_text(action.title)[:60],
+            "target": action.target_task_id or normalize_text(action.title)[:60],
         },
         sort_keys=True,
         ensure_ascii=False,
@@ -700,7 +749,7 @@ def _item_id(action: ExtractedAction, message: WatchedMessage) -> str:
 
 def _actions_to_watcher_items(
     actions: list[ExtractedAction],
-    messages_by_id: dict[str, WatchedMessage],
+    messages_by_key: dict[str, WatchedMessage],
     settings: Settings,
     now: datetime,
     ai_backend: Literal["gemini", "heuristic"],
@@ -708,26 +757,20 @@ def _actions_to_watcher_items(
     zone = ZoneInfo(settings.timezone)
     items: list[WatcherItem] = []
     for act in actions:
-        msg = messages_by_id.get(act.message_id)
+        msg = messages_by_key.get(act.message_id)
         if msg is None:
             continue
         due_at, due_date = _parse_iso_due(act.due_at, act.due_date, zone)
-        pub_dt: datetime | None = None
-        if msg.published_at:
-            try:
-                pub_dt = datetime.fromisoformat(msg.published_at.replace("Z", "+00:00"))
-                if pub_dt.tzinfo is None:
-                    pub_dt = pub_dt.replace(tzinfo=UTC)
-            except ValueError:
-                pub_dt = None
+        pub_dt = _published(msg, now, zone)
+        day = due_at.date() if due_at else due_date
+        if day and not -MAX_DUE_PAST_DAYS <= (day - pub_dt.date()).days <= MAX_DUE_AHEAD_DAYS:
+            # Срок в прошлом веке или через десять лет — ошибка разбора, а не дедлайн.
+            due_at = due_date = None
 
-        mat_urls: list[str] = []
-        for candidate in [*act.material_urls, act.url, *(lnk.get("url") for lnk in msg.links)]:
-            safe = _is_safe_http_url(candidate)
-            if safe and safe not in mat_urls:
-                mat_urls.append(safe)
-
-        safe_url = _is_safe_http_url(act.url) or (mat_urls[0] if mat_urls else None)
+        own_urls = _own_urls(msg)
+        wanted = [*act.material_urls, act.url]
+        mat_urls = [u for u in own_urls if u in wanted] + [u for u in own_urls if u not in wanted]
+        safe_url = act.url if act.url in own_urls else (mat_urls[0] if mat_urls else None)
         est = act.estimated_minutes
         if est is not None and (est < 5 or est > 720):
             est = None
@@ -770,94 +813,67 @@ def _match_existing_task(
     title: str,
 ) -> Task | None:
     if target_task_id:
-        for task in tasks:
-            if task.id == target_task_id:
-                return task
+        # Точный идентификатор пропал из списка — значит, задание уже закрыто, а не «похожее».
+        return next((task for task in tasks if task.id == target_task_id), None)
 
-    hint_text = f"{target_hint or ''} {course} {title}"
-    hint_bucket = _course_bucket(hint_text)
-    hint_tokens = _extract_tokens(hint_text)
-    hint_numbers = _extract_numbers(hint_text)
-    hint_low = _normalize_text(hint_text)
-
-    kind_groups = (
-        ("кр", "к/р", "контрольн", "cw", "control"),
-        ("контест", "contest"),
-        ("дз", "домаш", "hw", "homework"),
-        ("лаб", "lab"),
-        ("коллокв", "colloquium"),
-        ("экзамен", "exam"),
-    )
-    hint_kinds = {
-        idx
-        for idx, aliases in enumerate(kind_groups)
-        if any(alias in hint_low for alias in aliases)
-    }
+    hint_text = f"{target_hint or ''} {title}"
+    course_text = f"{course} {hint_text}"
+    hint_bucket = course_bucket(course) or course_bucket(course_text)
+    hint_kinds, hint_numbers = work_kinds(hint_text), work_numbers(hint_text)
+    hint_tokens = _extract_tokens(course_text)
 
     best: tuple[float, Task] | None = None
     for task in tasks:
-        task_text = f"{task.course} {task.title}"
-        task_bucket = _course_bucket(task_text)
+        task_bucket = course_bucket(task.course) or course_bucket(task.title)
         score = 0.0
-
         if hint_bucket and task_bucket:
             if hint_bucket != task_bucket:
                 continue
             score += 4.0
-        elif _normalize_text(course) and _normalize_text(course) in _normalize_text(task.course):
+        elif normalize_text(course) and normalize_text(course) in normalize_text(task.course):
             score += 3.0
 
-        task_low = _normalize_text(task_text)
-        task_kinds = {
-            idx
-            for idx, aliases in enumerate(kind_groups)
-            if any(alias in task_low for alias in aliases)
-        }
-        if hint_kinds and task_kinds:
-            if hint_kinds & task_kinds:
-                score += 3.0
-            else:
-                score -= 1.5
-
-        task_tokens = _extract_tokens(task_text)
-        overlap = len(hint_tokens & task_tokens)
-        score += overlap * 1.2
-
-        task_numbers = _extract_numbers(task.title)
-        if hint_numbers and task_numbers:
-            if hint_numbers & task_numbers:
-                score += 2.5
-            else:
-                score -= 1.0
-
+        kinds, numbers = work_kinds(task.title), work_numbers(task.title)
+        if (hint_kinds and kinds and hint_kinds.isdisjoint(kinds)) or (
+            hint_numbers and numbers and hint_numbers.isdisjoint(numbers)
+        ):
+            # Перенос ДЗ 5 не должен двигать ни ДЗ 6, ни контрольную.
+            continue
+        if hint_kinds & kinds:
+            score += 3.0
+        if hint_numbers & numbers:
+            score += 2.5
+        score += 1.2 * len(hint_tokens & _extract_tokens(f"{task.course} {task.title}"))
         if score >= 5.0 and (best is None or score > best[0]):
             best = (score, task)
 
     return best[1] if best else None
 
 
-def _is_duplicate_task(existing: list[Task], candidate: WatcherItem, zone: ZoneInfo) -> bool:
-    cand_title = _normalize_text(candidate.title)
-    cand_bucket = _course_bucket(f"{candidate.course} {candidate.title}")
-    cand_day = candidate.due_at.astimezone(zone).date() if candidate.due_at else candidate.due_date
-    cand_tokens = _extract_tokens(candidate.title)
-    cand_nums = _extract_numbers(candidate.title)
-
-    for task in existing:
+def _find_duplicate(existing: list[Task], candidate: WatcherItem, zone: ZoneInfo) -> int | None:
+    """Номер задания, о котором уже знаем из другого источника."""
+    title = normalize_text(candidate.title)
+    day = candidate.due_at.astimezone(zone).date() if candidate.due_at else candidate.due_date
+    tokens = _extract_tokens(candidate.title)
+    kinds, numbers = work_kinds(candidate.title), work_numbers(candidate.title)
+    for index, task in enumerate(existing):
         if task.id == f"tg-watch:{candidate.id}":
-            return True
-        t_title = _normalize_text(task.title)
-        t_bucket = _course_bucket(f"{task.course} {task.title}")
-        if cand_bucket and t_bucket and cand_bucket != t_bucket:
+            return index
+        if not same_course(task.course, candidate.course):
             continue
-        if cand_title == t_title:
-            return True
-        t_day = task.due_at.astimezone(zone).date() if task.due_at else task.due_date
-        if cand_day and t_day and cand_day == t_day:
-            overlap = len(cand_tokens & _extract_tokens(task.title))
-            if overlap >= 2 or (cand_nums and cand_nums == _extract_numbers(task.title)):
-                return True
-    return False
+        if title == normalize_text(task.title):
+            return index
+        task_kinds, task_numbers = work_kinds(task.title), work_numbers(task.title)
+        if kinds & task_kinds and numbers & task_numbers:
+            return index
+        if (
+            day
+            and day == due_day(task, zone)
+            and not (numbers and task_numbers)
+            and len(tokens & _extract_tokens(task.title)) >= 2
+        ):
+            return index
+    return None
 
 
 def _watcher_evidence(item: WatcherItem) -> Evidence:
@@ -875,6 +891,116 @@ def _watcher_evidence(item: WatcherItem) -> Evidence:
     )
 
 
+def _task_from_item(item: WatcherItem) -> Task:
+    return Task(
+        id=f"tg-watch:{item.id}",
+        title=item.title,
+        course=item.course,
+        kind="exam" if work_kinds(item.title) & {"test", "colloquium", "exam"} else "assignment",
+        priority=item.priority,
+        due_at=item.due_at,
+        due_date=item.due_date,
+        estimated_minutes=item.estimated_minutes,
+        materials=list(item.material_urls),
+        evidence=[_watcher_evidence(item)],
+        watcher_item_id=item.id,
+        watcher_action="add_task",
+    )
+
+
+def _is_outdated(item: WatcherItem, now: datetime, zone: ZoneInfo) -> bool:
+    """Старый перенос не должен искать себе новое задание в следующем месяце."""
+    due = item.due_at.astimezone(zone).date() if item.due_at else item.due_date
+    if due is not None:
+        return due < now.date() - timedelta(days=1)
+    return (item.published_at or item.detected_at) < now - UNDATED_ITEM_LIFETIME
+
+
+def _apply_item(tasks: list[Task], item: WatcherItem, now: datetime, zone: ZoneInfo) -> bool:
+    if item.action == "add_task":
+        if _is_outdated(item, now, zone):
+            return False
+        index = _find_duplicate(tasks, item, zone)
+        if index is None:
+            tasks.append(_task_from_item(item))
+        else:
+            tasks[index] = merge_task(tasks[index], _task_from_item(item), zone)
+        return True
+
+    matched = _match_existing_task(
+        tasks, item.target_task_id, item.target_hint, item.course, item.title
+    )
+    exact = matched is not None and matched.id == item.target_task_id
+    if _is_outdated(item, now, zone) and not exact:
+        return False
+    index = next((i for i, task in enumerate(tasks) if task is matched), None)
+
+    if item.action == "cancel_task":
+        if matched is None or index is None:
+            return False
+        if matched.id.startswith("tg-watch:"):
+            # О задании знаем только из чата, и чат его отменил.
+            tasks.pop(index)
+            return True
+        # Слух в чате не убирает настоящий экзамен: показываем оба факта, решает студент.
+        tasks[index] = matched.model_copy(
+            update={
+                "possibly_cancelled": True,
+                "evidence": [*matched.evidence, _watcher_evidence(item)],
+                "watcher_item_id": item.id,
+                "watcher_action": "cancel_task",
+            }
+        )
+        return True
+
+    if item.due_at is None and item.due_date is None:
+        if matched is None or index is None:
+            return False
+        # Перенос без новой даты: старый срок больше не точный.
+        update: dict[str, Any] = {"due_requires_confirmation": True}
+    else:
+        update = {"due_at": item.due_at, "due_date": item.due_date}
+    reason = item.reason or "Срок обновлён по сообщению в Telegram"
+    note = f"Из Telegram ({item.chat_name}): {reason}"
+    if matched is None or index is None:
+        # Контрольной ещё нет на странице курса: показываем её с пометкой о переносе.
+        if _find_duplicate(tasks, item, zone) is not None:
+            return False
+        tasks.append(
+            _task_from_item(item).model_copy(
+                update={"deadline_changed": note, "watcher_action": "update_deadline"}
+            )
+        )
+        return True
+    tasks[index] = matched.model_copy(
+        update={
+            **update,
+            "previous_due_at": matched.due_at,
+            "previous_due_date": matched.due_date,
+            "deadline_changed": note,
+            "materials": list(dict.fromkeys([*matched.materials, *item.material_urls])),
+            "evidence": [_watcher_evidence(item), *matched.evidence],
+            "watcher_item_id": item.id,
+            "watcher_action": "update_deadline",
+        }
+    )
+    return True
+
+
+def _in_order(items: list[WatcherItem]) -> list[WatcherItem]:
+    """Сообщения применяем по времени: задание, затем перенос, затем отмена."""
+    return sorted(items, key=lambda item: item.published_at or item.detected_at)
+
+
+def _telegram_tasks(state: WatcherState, now: datetime, zone: ZoneInfo) -> list[Task]:
+    """Задания, известные только из чатов: на них тоже могут ссылаться новые сообщения."""
+    tasks: list[Task] = []
+    for item in _in_order([i for i in state.items if i.status == "applied"]):
+        if item.action == "add_task" or not item.target_task_id:
+            _apply_item(tasks, item, now, zone)
+    return tasks
+
+
 def apply_watcher_to_dashboard(dashboard: Dashboard, settings: Settings) -> int:
     """Применяет активные находки Telegram-агента к заданиям, дедлайнам, материалам и источникам."""
     if not settings.telegram_watcher_enabled:
@@ -882,108 +1008,17 @@ def apply_watcher_to_dashboard(dashboard: Dashboard, settings: Settings) -> int:
 
     state = load_watcher_state(settings)
     zone = ZoneInfo(settings.timezone)
-    applied_items = [item for item in state.items if item.status == "applied"]
-    applied_count = 0
+    now = clock.now(zone)
+    applied_items = _in_order([item for item in state.items if item.status == "applied"])
 
     tasks = list(dashboard.tasks)
     materials = list(dashboard.materials)
     known_material_urls = {m.url.rstrip("/") for m in materials}
-    cancelled_ids: set[str] = set()
-
-    # 1. Сначала обрабатываем отмены и переносы сроков на существующих заданиях.
+    applied_count = 0
     for item in applied_items:
-        if item.action == "cancel_task":
-            matched = _match_existing_task(
-                tasks, item.target_task_id, item.target_hint, item.course, item.title
-            )
-            if matched is not None:
-                cancelled_ids.add(matched.id)
-                applied_count += 1
-        elif item.action == "update_deadline":
-            matched = _match_existing_task(
-                tasks, item.target_task_id, item.target_hint, item.course, item.title
-            )
-            ev = _watcher_evidence(item)
-            reason = item.reason or "Срок обновлён по сообщению в Telegram"
-            change_note = f"Из Telegram ({item.chat_name}): {reason}"
-            if matched is not None:
-                idx = next(i for i, t in enumerate(tasks) if t.id == matched.id)
-                prev_due_at = matched.due_at
-                prev_due_date = matched.due_date
-                new_due_at = item.due_at
-                new_due_date = item.due_date
-                if new_due_at is None and new_due_date is None:
-                    new_due_at, new_due_date = prev_due_at, prev_due_date
+        if item.action != "add_material" and _apply_item(tasks, item, now, zone):
+            applied_count += 1
 
-                merged_materials = list(matched.materials)
-                for url in item.material_urls:
-                    if url not in merged_materials:
-                        merged_materials.append(url)
-
-                merged_evidence = [ev, *matched.evidence]
-                tasks[idx] = matched.model_copy(
-                    update={
-                        "due_at": new_due_at,
-                        "due_date": new_due_date,
-                        "previous_due_at": prev_due_at,
-                        "previous_due_date": prev_due_date,
-                        "deadline_changed": change_note,
-                        "materials": merged_materials,
-                        "evidence": merged_evidence,
-                        "watcher_item_id": item.id,
-                        "watcher_action": "update_deadline",
-                    }
-                )
-                applied_count += 1
-            elif item.due_at is not None or item.due_date is not None:
-                # Если КР/задания ещё нет в Вики, всё равно добавляем с пометкой переноса.
-                if not _is_duplicate_task(tasks, item, zone):
-                    tasks.append(
-                        Task(
-                            id=f"tg-watch:{item.id}",
-                            title=item.title,
-                            course=item.course,
-                            priority=item.priority,
-                            due_at=item.due_at,
-                            due_date=item.due_date,
-                            estimated_minutes=item.estimated_minutes,
-                            materials=list(item.material_urls),
-                            evidence=[ev],
-                            deadline_changed=change_note,
-                            watcher_item_id=item.id,
-                            watcher_action="update_deadline",
-                        )
-                    )
-                    applied_count += 1
-
-    if cancelled_ids:
-        tasks = [t for t in tasks if t.id not in cancelled_ids]
-
-    # 2. Добавляем новые задания/контесты из Telegram.
-    for item in applied_items:
-        if item.action != "add_task":
-            continue
-        if _is_duplicate_task(tasks, item, zone):
-            continue
-        ev = _watcher_evidence(item)
-        tasks.append(
-            Task(
-                id=f"tg-watch:{item.id}",
-                title=item.title,
-                course=item.course,
-                priority=item.priority,
-                due_at=item.due_at,
-                due_date=item.due_date,
-                estimated_minutes=item.estimated_minutes,
-                materials=list(item.material_urls),
-                evidence=[ev],
-                watcher_item_id=item.id,
-                watcher_action="add_task",
-            )
-        )
-        applied_count += 1
-
-    # 3. Добавляем материалы из Telegram.
     for item in applied_items:
         if item.action != "add_material":
             continue
@@ -1006,7 +1041,7 @@ def apply_watcher_to_dashboard(dashboard: Dashboard, settings: Settings) -> int:
     dashboard.tasks = sorted(tasks, key=task_sort_key)
     dashboard.materials = materials
 
-    # 4. Обновляем карточку источника «Telegram (папка ВШЭ)».
+    # Обновляем карточку источника «Telegram (папка ВШЭ)».
     tg_status = _derive_source_status(settings, state)
     for idx, src in enumerate(dashboard.sources):
         if src.id == "telegram":
@@ -1201,8 +1236,19 @@ async def _analyze_messages_into_state(
     else:
         actions = []
 
-    messages_by_id = {m.message_id: m for m in relevant}
-    new_items = _actions_to_watcher_items(actions, messages_by_id, settings, now, ai_backend)
+    messages_by_key = {m.key: m for m in relevant}
+    new_items = _actions_to_watcher_items(actions, messages_by_key, settings, now, ai_backend)
+
+    # Сообщение отредактировали: прежние находки из него больше не действуют.
+    fresh_ids = {item.id for item in new_items}
+    reread = {m.key for m in unseen}
+    state.items = [
+        item
+        for item in state.items
+        if item.status == "dismissed"
+        or item.id in fresh_ids
+        or f"{item.chat_id}:{item.message_id}" not in reread
+    ]
 
     # Помечаем все просмотренные сообщения как обработанные (чтобы не тратить токены повторно).
     for msg in unseen:
@@ -1243,6 +1289,7 @@ async def scan_telegram_watcher(
         state = load_watcher_state(settings)
         now = clock.now(ZoneInfo(settings.timezone))
         existing_tasks = await _load_existing_tasks(database, wiki_source_id)
+        existing_tasks += _telegram_tasks(state, now, ZoneInfo(settings.timezone))
 
         try:
             messages, watched_chats, cursors, chat_errors = await _collect_telegram_messages(
@@ -1261,7 +1308,7 @@ async def scan_telegram_watcher(
                 else "error"
             )
             state.last_error = _friendly_telegram_error(exc.code, settings)
-            save_watcher_state(settings, state)
+            _commit_scan(settings, state)
             raise WatcherError(exc.code, state.last_error) from None
 
         state.watched_chats = watched_chats
@@ -1274,7 +1321,7 @@ async def scan_telegram_watcher(
             state.last_run_at = now.astimezone(UTC)
             state.last_status = "error"
             state.last_error = exc.message
-            save_watcher_state(settings, state)
+            _commit_scan(settings, state)
             raise
 
         known_courses = sorted({t.course for t in existing_tasks if t.course})
@@ -1291,7 +1338,7 @@ async def scan_telegram_watcher(
             actions_updated=updated_count,
             ai_backend=ai_backend,
         )
-        save_watcher_state(settings, state)
+        _commit_scan(settings, state)
 
         return {
             "status": state.last_status,
@@ -1315,6 +1362,7 @@ async def analyze_sample_messages(
         state = load_watcher_state(settings)
         now = clock.now(ZoneInfo(settings.timezone))
         existing_tasks = await _load_existing_tasks(database, wiki_source_id)
+        existing_tasks += _telegram_tasks(state, now, ZoneInfo(settings.timezone))
 
         normalized: list[WatchedMessage] = []
         for idx, raw in enumerate(sample_messages):
@@ -1349,7 +1397,7 @@ async def analyze_sample_messages(
         state.last_run_at = now.astimezone(UTC)
         if state.last_status == "idle":
             state.last_status = "connected"
-        save_watcher_state(settings, state)
+        _commit_scan(settings, state)
         return {
             "ai_backend": ai_backend,
             "created": len(created_items),
@@ -1358,16 +1406,25 @@ async def analyze_sample_messages(
         }
 
 
+def _commit_scan(settings: Settings, state: WatcherState) -> None:
+    """Проход длится минуты: решения студента за это время важнее копии, прочитанной в начале."""
+    with _STATE_LOCK:
+        decided = {item.id: item.status for item in load_watcher_state(settings).items}
+        for item in state.items:
+            item.status = decided.get(item.id, item.status)
+        save_watcher_state(settings, state)
+
+
 def set_watcher_item_status(
     settings: Settings, item_id: str, new_status: Literal["applied", "dismissed"]
 ) -> WatcherItem | None:
-    state = load_watcher_state(settings)
-    for idx, item in enumerate(state.items):
-        if item.id == item_id:
-            updated = item.model_copy(update={"status": new_status})
-            state.items[idx] = updated
-            save_watcher_state(settings, state)
-            return updated
+    with _STATE_LOCK:
+        state = load_watcher_state(settings)
+        for item in state.items:
+            if item.id == item_id:
+                item.status = new_status
+                save_watcher_state(settings, state)
+                return item
     return None
 
 

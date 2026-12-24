@@ -4,18 +4,24 @@ from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app.api.schemas import Dashboard, DashboardMeta, DayPlan, Evidence, Source, Task
 from app.config import Settings
 from app.main import create_app
 from app.services.telegram_watcher import (
+    ExtractedAction,
     WatchedMessage,
     WatcherItem,
     WatcherState,
+    _actions_to_watcher_items,
+    _analyze_messages_into_state,
+    _commit_scan,
     apply_watcher_to_dashboard,
     extract_actions_with_gemini,
     is_study_relevant_message,
+    load_watcher_state,
     save_watcher_state,
     set_watcher_item_status,
 )
@@ -134,7 +140,7 @@ def test_gemini_extractor_parses_new_contest_and_postponed_cw(tmp_path, monkeypa
         "items": [
             {
                 "action": "add_task",
-                "message_id": "101",
+                "message_id": "-10010:101",
                 "course": "C++",
                 "title": "Контест 6 по C++",
                 "priority": "high",
@@ -146,7 +152,7 @@ def test_gemini_extractor_parses_new_contest_and_postponed_cw(tmp_path, monkeypa
             },
             {
                 "action": "update_deadline",
-                "message_id": "202",
+                "message_id": "-10020:202",
                 "course": "Дискретная математика",
                 "title": "Контрольная работа 2",
                 "priority": "high",
@@ -155,6 +161,13 @@ def test_gemini_extractor_parses_new_contest_and_postponed_cw(tmp_path, monkeypa
                 "target_task_id": "wiki-dm-cw2",
                 "reason": "Лектор ДМ перенёс КР 2 на 18 декабря",
                 "evidence_quote": "Ребята, КР 2 по ДМ переносится с 12 декабря на 18 декабря.",
+            },
+            {
+                "action": "cancel_task",
+                "message_id": "-10020:202",
+                "course": "Дискретная математика",
+                "title": "Контрольная работа 2",
+                "evidence_quote": "КР 2 отменяется",
             },
         ]
     }
@@ -172,6 +185,7 @@ def test_gemini_extractor_parses_new_contest_and_postponed_cw(tmp_path, monkeypa
     monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
 
     actions = asyncio.run(extract_actions_with_gemini(messages, dashboard.tasks, settings, now))
+    # Третья находка ссылается на фразу, которой в сообщении нет.
     assert len(actions) == 2
     assert actions[0].action == "add_task"
     assert actions[0].due_at == "2026-12-15T23:59:00+03:00"
@@ -181,10 +195,11 @@ def test_gemini_extractor_parses_new_contest_and_postponed_cw(tmp_path, monkeypa
     assert actions[1].due_at is None
 
 
-def test_reconcile_applies_new_task_postponement_and_dismiss_reverts(tmp_path):
+def test_reconcile_applies_new_task_postponement_and_dismiss_reverts(tmp_path, freeze_clock):
     settings = _settings(tmp_path)
     zone = ZoneInfo(settings.timezone)
     now = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+    freeze_clock(now)
 
     state = WatcherState(
         last_run_at=now,
@@ -299,3 +314,112 @@ def test_watcher_http_test_analyze_dismiss_and_restore(tmp_path, freeze_clock, o
 
         dash_restored = api.get("/api/v1/dashboard").json()
         assert any(t["watcher_item_id"] == item_id for t in dash_restored["tasks"])
+
+
+def _message(text: str, message_id: str = "1", chat_id: str = "-1", **extra) -> WatchedMessage:
+    return WatchedMessage(
+        message_id=message_id,
+        chat_id=chat_id,
+        chat_name=extra.pop("chat_name", "ДМ 2026"),
+        text=text,
+        published_at=extra.pop("published_at", "2026-12-08T11:00:00+03:00"),
+        **extra,
+    )
+
+
+def _run(settings, state, messages, now):
+    tasks = _sample_dashboard(settings).tasks
+    asyncio.run(_analyze_messages_into_state(messages, tasks, settings, state, now))
+    save_watcher_state(settings, state)
+    dashboard = _sample_dashboard(settings)
+    apply_watcher_to_dashboard(dashboard, settings)
+    return dashboard.tasks
+
+
+def test_rumour_of_cancellation_does_not_remove_a_real_exam(tmp_path, freeze_clock):
+    settings, now = _settings(tmp_path), datetime(2026, 12, 10, 9, tzinfo=UTC)
+    freeze_clock(now)
+    [task] = _run(settings, WatcherState(), [_message("КР 2 по дм отменили, ура")], now)
+    assert task.id == "wiki-dm-cw2"
+    assert task.possibly_cancelled
+    assert task.due_date == date(2026, 12, 12)
+    assert [e.source_id for e in task.evidence] == ["wiki", "telegram"]
+
+
+@pytest.mark.parametrize(
+    ("text", "due"),
+    [
+        # Сообщение от вторника 8 декабря прочитано десятого.
+        ("ДЗ 7 по дм сдать завтра", date(2026, 12, 9)),
+        ("ДЗ 7 по дм сдать в пятницу", date(2026, 12, 11)),
+        ("Дедлайн ДЗ 7 по дм перенесли с 12 декабря на 18 декабря", date(2026, 12, 18)),
+    ],
+)
+def test_relative_and_moved_dates_are_read_from_the_message(tmp_path, freeze_clock, text, due):
+    settings, now = _settings(tmp_path), datetime(2026, 12, 10, 9, tzinfo=UTC)
+    freeze_clock(now)
+    tasks = _run(settings, WatcherState(), [_message(text)], now)
+    assert next(t for t in tasks if t.id.startswith("tg-watch:")).due_date == due
+    # Контрольная 2 из Вики к ДЗ 7 отношения не имеет.
+    assert next(t for t in tasks if t.id == "wiki-dm-cw2").deadline_changed is None
+
+
+def test_edited_message_replaces_what_it_said_before(tmp_path, freeze_clock):
+    settings, now = _settings(tmp_path), datetime(2026, 12, 10, 9, tzinfo=UTC)
+    freeze_clock(now)
+    state = WatcherState()
+    _run(settings, state, [_message("Новое ДЗ 7 по дм до 15.12")], now)
+    tasks = _run(settings, state, [_message("Новое ДЗ 8 по дм до 16.12")], now)
+    assert [t.title for t in tasks if t.id.startswith("tg-watch:")] == ["Новое ДЗ 8 по дм до 16.12"]
+
+
+def test_same_message_number_in_two_chats_keeps_its_own_source(tmp_path, freeze_clock):
+    settings, now = _settings(tmp_path), datetime(2026, 12, 10, 9, tzinfo=UTC)
+    freeze_clock(now)
+    messages = [
+        _message("Новое ДЗ 7 по дм до 15.12", url="https://t.me/dm/1"),
+        _message(
+            "Новый контест 4 по c++ до 16.12",
+            chat_id="-2",
+            chat_name="C++",
+            url="https://t.me/cpp/1",
+        ),
+    ]
+    tasks = _run(settings, WatcherState(), messages, now)
+    found = {t.title[:10]: t.evidence[0].url for t in tasks if t.id.startswith("tg-watch:")}
+    assert found == {"Новое ДЗ 7": "https://t.me/dm/1", "Новый конт": "https://t.me/cpp/1"}
+
+
+def test_absurd_date_and_broken_link_do_not_stop_the_scan(tmp_path):
+    settings, now = _settings(tmp_path), datetime(2026, 12, 10, 9, tzinfo=UTC)
+    message = _message("ДЗ 9 http://[курс", links=[{"url": "http://[курс"}])
+    action = ExtractedAction(
+        action="add_task",
+        message_id=message.key,
+        title="ДЗ 9",
+        due_at="9999-12-31T23:59:00-11:00",
+        url="https://evil.example/login",
+        evidence_quote="ДЗ 9",
+    )
+    [item] = _actions_to_watcher_items([action], {message.key: message}, settings, now, "gemini")
+    assert (item.due_at, item.due_date, item.url, item.material_urls) == (None, None, None, [])
+
+
+def test_decision_made_during_a_scan_survives_it(tmp_path):
+    settings, now = _settings(tmp_path), datetime(2026, 12, 10, 9, tzinfo=UTC)
+    item = WatcherItem(
+        id="item",
+        action="add_task",
+        chat_id="-1",
+        chat_name="ДМ",
+        message_id="1",
+        evidence_quote="ДЗ 7",
+        detected_at=now,
+        course="ДМ",
+        title="ДЗ 7",
+    )
+    save_watcher_state(settings, WatcherState(items=[item]))
+    scan_copy = load_watcher_state(settings)
+    set_watcher_item_status(settings, "item", "dismissed")
+    _commit_scan(settings, scan_copy)
+    assert load_watcher_state(settings).items[0].status == "dismissed"

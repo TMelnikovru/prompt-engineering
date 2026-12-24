@@ -2,6 +2,7 @@
 
 import re
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -134,3 +135,44 @@ def test_rate_limiter_forgets_old_hits_and_stays_bounded():
     for index in range(50):
         limiter.allow(str(index), 1, 10, now=20)
     assert len(limiter._hits) == 3
+
+
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ({"Sec-Fetch-Site": "cross-site"}, 403),
+        ({"Origin": "https://evil.example"}, 403),
+        ({"Sec-Fetch-Site": "same-origin", "Origin": "http://testserver"}, 200),
+        ({}, 200),
+    ],
+)
+def test_other_sites_cannot_act_for_the_owner(tmp_path, headers, status):
+    client = make_client(tmp_path)
+    client.cookies.set(OWNER_COOKIE, issue_owner_cookie(client.app.state.settings))
+    response = client.post("/api/v1/integrations/classroom/disconnect", headers=headers)
+    assert response.status_code == status
+
+
+def test_owner_cookie_is_secure_behind_an_https_proxy(tmp_path):
+    client = make_client(tmp_path, public_url="https://vasya.example")
+    login = client.post("/api/v1/owner/session", json={"token": TOKEN})
+    assert login.status_code == 200
+    assert "secure" in login.headers["set-cookie"].lower()
+
+
+def test_compose_passes_every_documented_setting():
+    documented = set(re.findall(r"^#?\s*((?:HSE|GEMINI)_[A-Z_]+)=", _read(".env.example"), re.M))
+    compose = _read("compose.yaml")
+    # Эти параметры нужны только на своём компьютере и в тестах либо заданы образом.
+    local = {
+        "HSE_LOCAL_OWNER",
+        "HSE_TEST_DATABASE_URL",
+        "HSE_TELEGRAM_SESSION_PATH",
+        "HSE_DB_POOL_SIZE",
+        "HSE_DB_CONNECT_TIMEOUT",
+    }
+    assert {name for name in documented if name not in compose} <= local
+
+
+def _read(name: str) -> str:
+    return (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")

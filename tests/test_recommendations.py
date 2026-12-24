@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -434,3 +434,52 @@ def test_chess_tournament_is_event_not_hackathon_and_same_day_quizzes_deduplicat
     quizzes = [ev for ev in deduped if "квиз" in ev.title.lower()]
     assert len(quizzes) == 1
     assert quizzes[0].starts_at == datetime(2026, 12, 12, 17, 0, tzinfo=MSK)
+
+
+def test_failed_channel_keeps_its_last_posts_and_says_so(monkeypatch, freeze_clock):
+    clear_live_cache()
+    settings = Settings(_env_file=None)
+    broken = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if broken and "/s/fcs_hse" in str(request.url):
+            return httpx.Response(503)
+        return httpx.Response(200, text=FCS_DIGEST_HTML)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "app.services.recommendations.httpx.AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    monkeypatch.setattr("app.services.recommendations.MIN_REFRESH_SECONDS", 0)
+
+    def load(minutes: int):
+        freeze_clock(NOW + timedelta(minutes=minutes))
+        channels = ["@fcs_hse", "@fcs_life"]
+        return asyncio.run(fetch_live_public_posts(channels, settings, force_refresh=True))
+
+    posts, _ = load(0)
+    broken = True
+    again, statuses = load(10)
+    assert len(again) == len(posts)
+    by_channel = {status.channel: status for status in statuses}
+    assert by_channel["@fcs_hse"].status == "error"
+    assert by_channel["@fcs_life"].status != "error"
+    assert by_channel["@fcs_hse"].synced_at < by_channel["@fcs_life"].synced_at
+    clear_live_cache()
+
+
+def test_guest_cannot_flood_telegram_through_custom_channels(monkeypatch):
+    clear_live_cache()
+
+    async def no_posts(channels, settings, **_):
+        return [], []
+
+    monkeypatch.setattr("app.services.recommendations.fetch_live_public_posts", no_posts)
+    with TestClient(create_app(Settings(_env_file=None, demo_mode=False))) as api:
+        codes = [
+            api.get(f"/api/v1/recommendations?channels=@channel_{n:03}").status_code
+            for n in range(25)
+        ]
+    assert codes[0] == 200
+    assert codes[-1] == 429

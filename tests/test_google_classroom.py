@@ -1,6 +1,9 @@
+import asyncio
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
@@ -8,11 +11,14 @@ from app.main import create_app
 from app.services.google_classroom import (
     ClassroomCache,
     ClassroomCourseSummary,
+    ClassroomError,
     ClassroomTokens,
     coursework_to_task,
+    load_classroom_cache,
     parse_classroom_due,
     save_classroom_cache,
     save_classroom_tokens,
+    sync_google_classroom,
 )
 
 
@@ -132,3 +138,58 @@ def test_classroom_http_status_auth_and_dashboard_merge(tmp_path, freeze_clock, 
         disc = api.post("/api/v1/integrations/classroom/disconnect")
         assert disc.status_code == 200
         assert disc.json()["connected"] is False
+
+
+def test_one_broken_course_keeps_its_tasks_and_the_done_marks(tmp_path, monkeypatch, freeze_clock):
+    now = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+    freeze_clock(now)
+    settings = _settings(tmp_path)
+    save_classroom_tokens(
+        settings, ClassroomTokens(access_token="tok", expires_at=9999999999.0, connected_at=now)
+    )
+    broken: set[str] = set()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if any(part in path for part in broken):
+            return httpx.Response(500)
+        if path.endswith("/courses"):
+            courses = [{"id": "1", "name": "Матанализ"}, {"id": "2", "name": "Алгебра"}]
+            return httpx.Response(200, json={"courses": courses})
+        course = path.split("/courses/")[1].split("/")[0]
+        if path.endswith("studentSubmissions"):
+            done = [{"courseWorkId": f"w{course}", "state": "TURNED_IN"}]
+            return httpx.Response(200, json={"studentSubmissions": done})
+        due = {"year": 2026, "month": 12, "day": 18}
+        work = [{"id": f"w{course}", "title": f"ДЗ {course}", "dueDate": due}]
+        return httpx.Response(200, json={"courseWork": work})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "app.services.google_classroom.httpx.AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    assert asyncio.run(sync_google_classroom(settings))["status"] == "connected"
+    broken |= {"/courses/1/courseWork", "/courses/2/courseWork/-/studentSubmissions"}
+    assert asyncio.run(sync_google_classroom(settings))["status"] == "partial"
+    cache = load_classroom_cache(settings)
+    assert {t.title: t.status for t in cache.tasks} == {"ДЗ 1": "done", "ДЗ 2": "done"}
+    assert "Матанализ" in cache.last_error
+
+
+def test_html_answer_from_google_is_an_error_not_an_empty_list(tmp_path, monkeypatch):
+    settings = _settings(tmp_path)
+    connected = datetime(2026, 12, 10, tzinfo=UTC)
+    save_classroom_tokens(
+        settings,
+        ClassroomTokens(access_token="tok", expires_at=9999999999.0, connected_at=connected),
+    )
+    page = httpx.MockTransport(lambda request: httpx.Response(200, text="<html>Sign in</html>"))
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "app.services.google_classroom.httpx.AsyncClient",
+        lambda **kwargs: real_client(transport=page, **kwargs),
+    )
+    with pytest.raises(ClassroomError) as error:
+        asyncio.run(sync_google_classroom(settings))
+    assert error.value.code == "classroom_invalid_response"

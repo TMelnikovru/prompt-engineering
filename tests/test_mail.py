@@ -63,6 +63,14 @@ def test_message_becomes_document_with_evidence_and_stable_id():
     assert again.content_hash != record.content_hash
 
 
+def test_broken_headers_and_comma_in_a_name_do_not_stop_the_mailbox():
+    # «Иванов, Иван» в base64: запятая внутри имени не отделяет второй адрес.
+    sender = "=?utf-8?B?0JjQstCw0L3QvtCyLCDQmNCy0LDQvQ==?= <teacher@hse.ru>"
+    letter = f"From: {sender}\r\nSubject: =?utf-8?B?!!!?=\r\nDate: nonsense\r\n\r\ntext"
+    record = parse_message(letter.encode(), "INBOX", settings(), NOW)
+    assert "Иванов, Иван" in record.text
+
+
 def test_sender_filter_keeps_private_mail_out_of_database_and_model():
     private = raw_message(sender="Друг <friend@gmail.com>")
     assert parse_message(private, "INBOX", settings(), NOW) is None

@@ -1,6 +1,6 @@
 import asyncio
 from datetime import timedelta
-from typing import Literal
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query, Request
@@ -12,6 +12,7 @@ from app.api.ingestion import PRIVATE_SOURCE_IDS
 from app.api.schemas import (
     ApiError,
     ApiErrorDetail,
+    CourseGrading,
     Dashboard,
     PreviewScenario,
     Readiness,
@@ -27,8 +28,13 @@ from app.services.google_classroom import apply_classroom_to_dashboard
 from app.services.library import list_sources
 from app.services.planner import PlanPreferences, build_plan
 from app.services.recommendations import telegram_curriculum_tasks
+from app.services.reconcile import merge_same_tasks
 from app.services.telegram_watcher import apply_watcher_to_dashboard
-from app.services.wiki_study import build_wiki_study_curriculum, wiki_study_snapshot
+from app.services.wiki_study import (
+    build_wiki_study_curriculum,
+    wiki_study_grading,
+    wiki_study_snapshot,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["dashboard"])
 
@@ -176,14 +182,16 @@ async def dashboard(
         if owner and apply_watcher_to_dashboard(result, settings):
             connected_any = True
 
+        # Одно задание могло прийти из Вики, SmartLMS и Classroom: оставляем одну карточку.
+        result.tasks = sorted(
+            merge_same_tasks(result.tasks, ZoneInfo(settings.timezone)), key=task_sort_key
+        )
+
         # Просроченные дедлайны старше 1 дня убираем, чтобы не захламлять задания и план.
         zone = ZoneInfo(settings.timezone)
         now = clock.now(zone)
         result.tasks = _drop_expired_tasks(result.tasks, now.date(), zone, max_overdue_days=1)
-        hidden_ids = {item for item in hidden.split(",") if item}
-        if hidden_ids:
-            result.tasks = [t for t in result.tasks if t.id not in hidden_ids]
-        wiki_deadlines_count = len(result.tasks)
+        deadlines_count = len(result.tasks)
 
         # Проверяем статус Telegram-каналов для панели «Источники», не смешивая
         # лекции/события с домашними заданиями и дедлайнами сдачи в «Плане на сегодня».
@@ -200,12 +208,15 @@ async def dashboard(
 
         # Для программ без таблицы дедлайнов на Вики ФКН добавляем учебные блоки по материалам,
         # чтобы ежедневный план («План на сегодня») работал для каждого студента.
-        if wiki_source_id and result.materials and wiki_deadlines_count < 2:
+        if wiki_source_id and result.materials and deadlines_count < 2:
             study_blocks = build_wiki_study_curriculum(
                 result.materials, result.tasks, wiki_source_id
             )
             if study_blocks:
                 result.tasks = sorted([*result.tasks, *study_blocks], key=task_sort_key)
+
+        hidden_ids = {item for item in hidden.split(",") if item}
+        result.tasks = [t for t in result.tasks if t.id not in hidden_ids]
 
         if result.tasks:
             done = {item for item in completed.split(",") if item}
@@ -218,15 +229,11 @@ async def dashboard(
         if total or result.tasks or result.materials or connected_any:
             result.meta.mode = "live"
             if wiki_source_id:
-                tg_hint = (
-                    " Лекции и события из Telegram — в блоке «Активности»."
-                    if include_telegram
-                    else ""
-                )
                 result.meta.notice = (
-                    f"Загружено из Вики ФКН: заданий {len(result.tasks)}, "
-                    f"материалов {len(result.materials)} (только твоя программа и группа)."
-                    f"{tg_hint}"
+                    f"Сроков найдено: {deadlines_count}, материалов: {len(result.materials)}."
+                    if deadlines_count
+                    else "На страницах твоих курсов сейчас нет будущих сроков. "
+                    f"Материалов: {len(result.materials)}."
                 )
             elif include_telegram:
                 result.meta.notice = (
@@ -239,6 +246,24 @@ async def dashboard(
                     "Приоритеты и длительность — рекомендации."
                 )
     return result
+
+
+@router.get(
+    "/grading",
+    response_model=list[CourseGrading],
+    summary="Формулы оценок со страниц курсов",
+    description=(
+        "Формулы взяты со страниц Вики ФКН выбранного профиля, рядом с каждой лежит цитата. "
+        "Оценки студента сервер не получает: расчёт идёт в браузере."
+    ),
+)
+async def grading(
+    request: Request,
+    source_id: Annotated[str, Query(pattern=r"^(wiki|dsba):[0-9a-f]{32}$")],
+) -> list[CourseGrading]:
+    if source_id.startswith("dsba:"):
+        return []
+    return await wiki_study_grading(request.app.state.database, source_id)
 
 
 @router.get("/health", summary="Проверка HTTP-приложения")
