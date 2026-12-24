@@ -124,11 +124,14 @@ async function replan() {
     const plan = await fetchPlan(body);
     if (version !== planVersion) return;
     state.plan = plan;
+    state.planFailed = false;
     lastPlan = signature;
+    remember();
   } catch {
     if (version !== planVersion) return;
-    // Без пересчёта показываем план сервера: он не знает о своих заданиях и парах.
-    state.plan = null;
+    // Без связи оставляем сегодняшний план: он ближе к правде, чем пустой день.
+    if (state.plan?.date !== day) state.plan = null;
+    state.planFailed = true;
     lastPlan = "";
   }
   compose();
@@ -171,12 +174,13 @@ function accept(raw) {
   checkReminders();
 }
 
-async function remember(raw) {
+async function remember() {
+  const { raw } = state;
   await ownerReady;
   // Личные письма и чаты владельца не оставляем в браузере.
   if (state.owner.owner) { forget("cache"); return; }
-  if (raw !== state.raw) return; // Пока узнавали владельца, профиль сменили.
-  const cache = { key: profileKey(), at: Date.now(), raw };
+  if (!raw || raw !== state.raw) return; // Пока узнавали владельца, профиль сменили.
+  const cache = { key: profileKey(), at: updatedAt, raw, plan: state.plan };
   if (JSON.stringify(cache).length < CACHE_LIMIT) save("cache", cache);
 }
 
@@ -184,8 +188,9 @@ function showCached() {
   const cache = load("cache", {});
   if (cache.key !== profileKey() || !cache.raw?.plan || scenario !== "default") return;
   try {
-    accept(cache.raw);
+    if (cache.plan?.date === dateKey()) state.plan = cache.plan;
     updatedAt = cache.at;
+    accept(cache.raw);
     setSync("loading", "Обновляем…", "На экране данные от " + moment(cache.at));
     hideSplash();
   } catch { forget("cache"); state.raw = null; state.dashboard = null; }
@@ -212,7 +217,7 @@ async function loadDashboard() {
     updatedAt = Date.now();
     $("#load-error").hidden = true;
     accept(raw);
-    remember(raw);
+    remember();
     setSync(state.dataSource === "fake" ? "demo" : "ok", "Обновлено в " + clock(updatedAt));
   } else {
     setSync("error", updatedAt ? "Нет связи, данные от " + clock(updatedAt) : "Нет связи", problem.message);

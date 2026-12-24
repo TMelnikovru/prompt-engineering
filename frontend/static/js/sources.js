@@ -78,7 +78,7 @@ export function renderSources() {
     && (source.status !== "not_connected" || !PERSONAL.includes(source.id)));
   const personal = sources.filter((source) => PERSONAL.includes(source.id) && source.status === "not_connected");
   const planned = sources.filter((source) => PLANNED.includes(source.id));
-  const blocks = [group("Работают сейчас", null, working)];
+  const blocks = [group("Открытые источники", null, working)];
   if (owner && personal.length) {
     blocks.push(group("Можно подключить", "Это твой сервер. Личные источники настраиваются в его файле .env: порядок описан в README.", personal));
   } else if (personal.length) {
@@ -92,7 +92,7 @@ export function renderSources() {
     const soon = node("section", "source-group source-closed");
     soon.append(node("h2", "panel-title", "Пока не умеем"),
       node("p", "", planned.map((source) => source.name).join(" и ")
-        + " открываются только из сети университета. Пары можно внести вручную в «Расписании»."));
+        + " открываются только из сети университета. Пары загрузи файлом или впиши в «Расписании»."));
     blocks.push(soon);
   }
   $("#source-groups").replaceChildren(...blocks);

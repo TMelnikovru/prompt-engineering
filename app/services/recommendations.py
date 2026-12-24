@@ -1830,7 +1830,7 @@ async def telegram_curriculum_tasks(
         source_view = Source(
             id="telegram_channels",
             name="Telegram-каналы",
-            description=f"{channel_names} ({result.total_extracted} акт. событий)",
+            description=f"{channel_names} ({result.total_extracted} актуальных событий)",
             status="connected" if len(ok_channels) == len(result.channels) else "partial",
             last_synced_at=min(ch.synced_at or result.generated_at for ch in ok_channels),
             error_message=(

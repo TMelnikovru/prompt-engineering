@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
 export const state = {
   raw: null, // последний ответ сервера
   plan: null, // план с учётом правок, пар и своих заданий
+  planFailed: false, // последний пересчёт не удался
   dashboard: null, // то, что видит студент: ответ сервера + свои задания − скрытые
   owner: { owner: false, login_available: false },
   sourceId: null,
