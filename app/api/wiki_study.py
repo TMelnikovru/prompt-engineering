@@ -10,8 +10,7 @@ from app.api.ingestion import SyncResult, error
 from app.api.schemas import ApiError
 from app.connectors.wiki_study import WikiCatalog, WikiSelection, WikiStudyError
 from app.security import allow_request
-from app.services.ingestion import SyncBusy
-from app.services.wiki_study import get_wiki_catalog, sync_wiki_profile
+from app.services.wiki_study import cached_wiki_profile, get_wiki_catalog, sync_wiki_profile
 
 router = APIRouter(prefix="/api/v1/integrations/wiki", tags=["Вики ФКН"])
 
@@ -53,13 +52,15 @@ async def catalog(request: Request) -> Any:
     ),
     responses={
         400: {"model": ApiError},
-        409: {"model": ApiError},
         429: {"model": ApiError},
         502: {"model": WikiStudySyncResult | ApiError},
     },
 )
 async def sync_profile(request: Request, selection: WikiSelection) -> Any:
-    if not allow_request(request, "profile-sync", limit=20, seconds=600):
+    # Готовый ответ лимит не тратит: в университетской сети у сотен студентов один адрес.
+    if ready := cached_wiki_profile(selection):
+        return ready
+    if not allow_request(request, "profile-sync", limit=60, seconds=600):
         return error(429, "too_many_requests", "Слишком много запросов. Подожди несколько минут.")
     try:
         result = await sync_wiki_profile(
@@ -73,7 +74,3 @@ async def sync_profile(request: Request, selection: WikiSelection) -> Any:
         if exc.code == "wiki_invalid_selection":
             return error(400, exc.code, "Выбери программу, курс и группу из каталога Вики ФКН.")
         return error(502, exc.code, "Не получилось получить страницы Вики ФКН. Попробуй позже.")
-    except SyncBusy:
-        return error(
-            409, "wiki_sync_in_progress", "Вики ФКН уже обновляется. Попробуй через минуту."
-        )

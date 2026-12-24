@@ -645,7 +645,8 @@ class _CoursePage:
             if re.search(r"\d", text) and named and RE_WEAK_TITLE.match(text):
                 return f"ДЗ {text}", i
         if topic.strip("—–- ") and not RE_WEAK_TITLE.match(topic):
-            return _clean_hw_title(topic), named[0] if named else 0
+            # Пустую последнюю ячейку редакторы пропускают: колонки «ДЗ» в строке может не быть.
+            return _clean_hw_title(topic), named[0] if named and named[0] < len(row) else 0
         # «5–6» под заголовком «Темы» — это «Темы 5–6».
         first = next((i for i in range(len(row)) if i not in skip), 0)
         text = _clean_hw_title(row[first][0]) if row else ""

@@ -58,6 +58,7 @@ MAX_BATCH_CHARS = 28000
 MAX_DUE_PAST_DAYS = 60
 MAX_DUE_AHEAD_DAYS = 400
 UNDATED_ITEM_LIFETIME = timedelta(days=21)
+STALE_AFTER = timedelta(hours=6)
 
 logger = logging.getLogger(__name__)
 _WATCHER_LOCK = asyncio.Lock()
@@ -246,6 +247,7 @@ class WatcherState(BaseModel):
     items: list[WatcherItem] = Field(default_factory=list)
     watched_chats: list[dict[str, Any]] = Field(default_factory=list)
     last_run_at: datetime | None = None
+    last_success_at: datetime | None = None
     last_status: Literal["idle", "connected", "partial", "error", "not_configured"] = "idle"
     last_error: str | None = None
     last_stats: WatcherStats = Field(default_factory=WatcherStats)
@@ -1050,8 +1052,14 @@ def apply_watcher_to_dashboard(dashboard: Dashboard, settings: Settings) -> int:
                 name=src.name,
                 description=_watcher_source_description(settings, state),
                 status=tg_status,
-                last_synced_at=state.last_run_at,
-                error_message=state.last_error if tg_status == "error" else None,
+                last_synced_at=_last_success(state),
+                error_message=(
+                    state.last_error
+                    if tg_status == "error"
+                    else "Агент давно не читал чаты. Проверь, что сервер работает."
+                    if tg_status == "stale"
+                    else None
+                ),
             )
             break
 
@@ -1076,15 +1084,27 @@ def _watcher_source_description(settings: Settings, state: WatcherState) -> str:
     return " · ".join(parts)
 
 
+def _last_success(state: WatcherState) -> datetime | None:
+    """Когда чаты последний раз удалось прочитать; неудачная попытка обновлением не считается."""
+    if state.last_success_at is not None:
+        return state.last_success_at
+    return state.last_run_at if state.last_status in {"connected", "partial"} else None
+
+
 def _derive_source_status(
     settings: Settings, state: WatcherState
 ) -> Literal["not_connected", "connected", "syncing", "partial", "error", "stale"]:
-    if state.last_status == "connected":
-        return "connected"
-    if state.last_status == "partial":
-        return "partial"
+    success = _last_success(state)
     if state.last_status == "error":
         return "error"
+    if state.last_status == "not_configured":
+        # Раньше чаты читались, а теперь вход потерян: это сбой, а не «ещё не подключено».
+        return "error" if success or state.watched_chats else "not_connected"
+    if state.last_status in {"connected", "partial"}:
+        limit = max(timedelta(seconds=settings.telegram_watcher_interval_seconds * 4), STALE_AFTER)
+        if success and clock.now(UTC) - success > limit:
+            return "stale"
+        return state.last_status
     if any(item.status == "applied" for item in state.items):
         return "connected"
     session_ready = (
@@ -1290,6 +1310,8 @@ async def scan_telegram_watcher(
         now = clock.now(ZoneInfo(settings.timezone))
         existing_tasks = await _load_existing_tasks(database, wiki_source_id)
         existing_tasks += _telegram_tasks(state, now, ZoneInfo(settings.timezone))
+        # Запоминаем до попытки: если она не удастся, карточка покажет прошлый успех.
+        state.last_success_at = _last_success(state)
 
         try:
             messages, watched_chats, cursors, chat_errors = await _collect_telegram_messages(
@@ -1327,7 +1349,7 @@ async def scan_telegram_watcher(
         known_courses = sorted({t.course for t in existing_tasks if t.course})
         relevant_count = sum(1 for m in messages if is_study_relevant_message(m, known_courses))
 
-        state.last_run_at = now.astimezone(UTC)
+        state.last_run_at = state.last_success_at = now.astimezone(UTC)
         state.last_status = "partial" if chat_errors else "connected"
         state.last_error = "; ".join(chat_errors[:3]) if chat_errors else None
         state.last_stats = WatcherStats(
@@ -1394,9 +1416,7 @@ async def analyze_sample_messages(
         created_items, updated_count, ai_backend = await _analyze_messages_into_state(
             normalized, existing_tasks, settings, state, now, force_reprocess=True
         )
-        state.last_run_at = now.astimezone(UTC)
-        if state.last_status == "idle":
-            state.last_status = "connected"
+        # Разбор вставленного текста — не чтение чатов: время и состояние источника не меняем.
         _commit_scan(settings, state)
         return {
             "ai_backend": ai_backend,

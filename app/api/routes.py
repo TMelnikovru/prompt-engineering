@@ -117,10 +117,12 @@ async def dashboard(
             ).model_dump(),
         )
     if data_source == "fake" and scenario == PreviewScenario.DEFAULT:
-        return get_fake_dashboard(settings, available_minutes, set(completed.split(",")))
+        example = get_fake_dashboard(settings, available_minutes, set(completed.split(",")))
+        example.meta.owner = is_owner(request)
+        return example
     result = get_dashboard(settings, scenario)
     database = request.app.state.database
-    owner = is_owner(request)
+    owner = result.meta.owner = is_owner(request)
     if not settings.demo_mode:
         total = 0
         connected_any = False
@@ -197,7 +199,11 @@ async def dashboard(
         # лекции/события с домашними заданиями и дедлайнами сдачи в «Плане на сегодня».
         if include_telegram:
             _, tg_source = await telegram_curriculum_tasks(
-                database, settings, program=program, now=now
+                database,
+                settings,
+                program=program,
+                now=now,
+                stored=next((s for s in result.sources if s.id == "telegram_channels"), None),
             )
             if tg_source is not None:
                 for index, source in enumerate(result.sources):

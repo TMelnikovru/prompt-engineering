@@ -1,11 +1,13 @@
 """Лента сроков в формате iCalendar (RFC 5545) для подписки в Google, Apple и Яндекс Календаре."""
 
+import re
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 from app.api.schemas import Task
 
 REMINDER_HOURS = (24, 3)
+_MODULES = re.compile(r"\s*\((?:modules?|модул[ьи])\s[^)]*\)\s*$", re.IGNORECASE)
 
 
 def _escape(value: str) -> str:
@@ -36,6 +38,14 @@ def _fold(line: str) -> list[str]:
 
 def _utc(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _summary(task: Task) -> str:
+    # «Calculus 1 (modules 1-4)» → «Calculus 1»: номера модулей нужны вики, а не студенту.
+    course = _MODULES.sub("", task.course) or task.course
+    # Контрольную пишут, а не сдают к сроку: у неё остаётся одно название.
+    verb = "" if task.kind == "exam" else "Сдать: "
+    return f"{verb}{task.title} ({course})"
 
 
 def _description(task: Task) -> str:
@@ -73,7 +83,7 @@ def tasks_to_ics(tasks: Iterable[Task], *, name: str, now: datetime) -> str:
             # Срок без времени остаётся событием на весь день: время не выдумываем.
             lines.append(f"DTSTART;VALUE=DATE:{task.due_date:%Y%m%d}")
             lines.append(f"DTEND;VALUE=DATE:{task.due_date + timedelta(days=1):%Y%m%d}")
-        lines.append(f"SUMMARY:{_escape(f'Сдать: {task.title} ({task.course})')}")
+        lines.append(f"SUMMARY:{_escape(_summary(task))}")
         lines.append(f"DESCRIPTION:{_escape(_description(task))}")
         link = next(
             (e.url for e in task.evidence if e.url and e.url.startswith(("https://", "http://"))),

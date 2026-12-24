@@ -16,12 +16,17 @@ COURSE_ALIASES: dict[str, tuple[str, ...]] = {
     "cpp": ("c++", "с++", "cpp", "плюсы", "плюсам", "плюсов", "оип"),
     "dm": ("дм", "dm", "дискретка", "дискретке", "дискретной", "дискретная математика", "discrete"),
     "calc": ("матан", "матану", "матанализ", "calculus", "мат. анализ", "математический анализ"),
-    "laag": ("линал", "линалу", "laag", "линейная алгебра", "linear algebra", "алгебра"),
+    "laag": ("линал", "линалу", "laag", "линейная алгебра", "линейной алгебре", "linear algebra"),
+    "algebra": ("алгебра", "алгебре", "алгебры", "algebra"),
     "algo": ("аисд", "алгосы", "алгосам", "алгоритмы", "algorithms", "ads"),
     "python": ("питон", "python", "пайтон"),
-    "prob": ("тервер", "тв", "теория вероятностей", "probability", "статистика", "матстат"),
+    "prob": ("тервер", "тв", "теория вероятностей", "теории вероятностей", "probability"),
+    "stats": ("матстат", "статистика", "статистике", "математическая статистика", "statistics"),
     "ml": ("мо", "ml", "машинное обучение", "machine learning"),
-    "econ": ("эконом", "экономика", "economics"),
+    "micro": ("микра", "микре", "микроэконом", "microeconomics"),
+    "macro": ("макра", "макре", "макроэконом", "macroeconomics"),
+    "econometrics": ("эконометр", "econometrics"),
+    "econ": ("экономика", "экономике", "экономику", "economics"),
     "hist": ("история", "history"),
     "english": ("англ", "английский", "english"),
 }
@@ -57,10 +62,9 @@ def course_bucket(text: str) -> str | None:
     low = normalize_text(text)
     for bucket, aliases in COURSE_ALIASES.items():
         for alias in aliases:
-            if len(alias) <= 3:
-                if re.search(rf"(?<![a-zа-я0-9]){re.escape(alias)}(?![a-zа-я0-9])", low):
-                    return bucket
-            elif alias in low:
+            # Имя начинается с начала слова: «микроэкономика» — не «экономика».
+            end = r"(?![a-zа-я0-9])" if len(alias) <= 3 else ""
+            if re.search(rf"(?<![a-zа-я0-9]){re.escape(alias)}{end}", low):
                 return bucket
     return None
 
@@ -83,7 +87,9 @@ def same_course(a: str, b: str) -> bool:
         parts = work_numbers(a), work_numbers(b)
         return left == right and not (all(parts) and parts[0].isdisjoint(parts[1]))
     one, two = normalize_text(a), normalize_text(b)
-    return bool(one and two) and (one == two or (min(len(one), len(two)) > 5 and one in two))
+    if not one or not two or one == two:
+        return bool(one and two)
+    return len(one) > 5 and bool(re.search(rf"(?<![a-zа-я0-9]){re.escape(one)}", two))
 
 
 def _signature(task: Task) -> tuple[str, str] | None:

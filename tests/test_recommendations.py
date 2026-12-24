@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from telethon.tl import functions, types
 
+from app.api.schemas import Source
 from app.config import DEFAULT_HSE_PUBLIC_CHANNELS, Settings
 from app.connectors.telegram import TelegramError, list_dialog_folders, resolve_folder_peers
 from app.connectors.telegram_public import parse_channel_page
@@ -20,6 +21,7 @@ from app.services.recommendations import (
     extract_events_from_post,
     fetch_live_public_posts,
     score_and_rank_events,
+    telegram_curriculum_tasks,
 )
 
 MSK = ZoneInfo("Europe/Moscow")
@@ -483,3 +485,38 @@ def test_guest_cannot_flood_telegram_through_custom_channels(monkeypatch):
         ]
     assert codes[0] == 200
     assert codes[-1] == 429
+
+
+@pytest.mark.parametrize(
+    ("mode", "status"), [("database", "stale"), ("live_channels", "connected")]
+)
+def test_saved_posts_do_not_hide_a_failed_update(monkeypatch, freeze_clock, mode, status):
+    freeze_clock(NOW)
+    settings = Settings(_env_file=None)
+    posts = _records_to_posts(FCS_DIGEST_HTML, "@fcs_hse")
+    channel = ChannelStatus(
+        channel="@fcs_hse",
+        title="ФКН",
+        posts_count=len(posts),
+        events_count=0,
+        status="ok",
+        synced_at=NOW,
+    )
+
+    async def answer(*args, **kwargs):
+        return build_recommendations_from_posts(
+            posts, [channel], settings=settings, source_mode=mode, now=NOW
+        )
+
+    monkeypatch.setattr("app.services.recommendations.get_recommendations", answer)
+    old = NOW - timedelta(days=5)
+    stored = Source(
+        id="telegram_channels",
+        name="Telegram-каналы",
+        description="",
+        status="stale",
+        last_synced_at=old,
+    )
+    _, card = asyncio.run(telegram_curriculum_tasks(None, settings, now=NOW, stored=stored))
+    assert card.status == status
+    assert (card.last_synced_at == old) is (mode == "database")

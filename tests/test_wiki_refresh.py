@@ -1,15 +1,20 @@
 """Обновление профиля Вики ФКН: перенос срока виден, сбой не стирает прошлые данные."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from app.api.schemas import Material
 from app.config import Settings
+from app.connectors.wiki_course import parse_course_page_html
 from app.connectors.wiki_study import WikiSelection, WikiStudyError
+from app.main import create_app
 from app.services import wiki_study
+from app.services.ingestion import SyncBusy
 from app.services.wiki_study import (
     build_wiki_study_curriculum,
     clear_wiki_study_cache,
@@ -159,3 +164,43 @@ def test_study_advice_changes_daily_and_starts_with_the_latest_lecture(freeze_cl
     # Отметка «Готово» держится за идентификатор, поэтому он не зависит от дня.
     shared = {t.course: t.id for t in today}
     assert all(shared.get(t.course, t.id) == t.id for t in tomorrow)
+
+
+def test_unreadable_page_does_not_take_the_other_courses(wiki, monkeypatch):
+    real = parse_course_page_html
+
+    def parse(html, **kwargs):
+        if kwargs["course_name"].startswith("Calculus"):
+            raise IndexError("необычная таблица")
+        return real(html, **kwargs)
+
+    monkeypatch.setattr("app.connectors.wiki_study.parse_course_page_html", parse)
+    result = asyncio.run(sync_wiki_profile(None, Settings(_env_file=None), SELECTION))
+    assert result["status"] == "partial"
+    assert [item["code"] for item in result["errors"]] == ["wiki_page_unreadable"]
+    tasks, _, source = asyncio.run(wiki_study_snapshot(None, SELECTION.source_id))
+    assert any(task.title == "Contest 6" for task in tasks)
+    assert source.status == "partial" and "Calculus" in source.error_message
+
+
+def test_one_address_opens_a_ready_group_any_number_of_times(wiki):
+    settings = Settings(_env_file=None, demo_mode=False, local_auto_refresh=False)
+    body = {"program": "pad", "year": 1, "group": "262", "sub": "", "subjects": []}
+    with TestClient(create_app(settings)) as api:
+        answers = [api.post("/api/v1/integrations/wiki/profile/sync", json=body) for _ in range(80)]
+    assert {answer.status_code for answer in answers} == {200}
+    assert not answers[0].json()["cached"] and answers[-1].json()["cached"]
+
+
+def test_group_being_saved_by_another_request_is_still_ready(wiki, monkeypatch):
+    @asynccontextmanager
+    async def busy(database, name):
+        assert SELECTION.source_id in name, "Замок свой у каждой группы"
+        raise SyncBusy
+        yield
+
+    monkeypatch.setattr(wiki_study, "ingestion_lock", busy)
+    result = asyncio.run(sync_wiki_profile(object(), Settings(_env_file=None), SELECTION))
+    assert result["status"] == "success" and result["created"]
+    tasks, _, _ = asyncio.run(wiki_study_snapshot(None, SELECTION.source_id))
+    assert tasks

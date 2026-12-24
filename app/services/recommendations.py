@@ -1805,8 +1805,12 @@ async def telegram_curriculum_tasks(
     *,
     program: str | None = None,
     now: datetime | None = None,
+    stored: Source | None = None,
 ) -> tuple[list[Task], Source | None]:
-    """Возвращает ближайшие лекции/семинары и дедлайны регистрации из Telegram для плана дня."""
+    """Возвращает ближайшие лекции/семинары и дедлайны регистрации из Telegram для плана дня.
+
+    stored — карточка источника из базы: она знает о неудачных обновлениях, а посты — нет.
+    """
     if not settings.telegram_public_channels:
         return [], None
     try:
@@ -1848,6 +1852,17 @@ async def telegram_curriculum_tasks(
             status="stale" if synced else "error",
             last_synced_at=min(synced) if synced else None,
             error_message="Не удалось обновить публичные каналы Telegram.",
+        )
+    if (
+        source_view is not None
+        and stored is not None
+        and result.source_mode == "database"
+        and stored.status in {"stale", "error", "partial"}
+    ):
+        source_view.status = stored.status
+        source_view.last_synced_at = stored.last_synced_at
+        source_view.error_message = (
+            stored.error_message or "Каналы давно не обновлялись. Показаны сохранённые посты."
         )
 
     zone = ZoneInfo(settings.timezone)

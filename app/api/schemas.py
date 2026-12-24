@@ -95,6 +95,10 @@ class DashboardMeta(BaseModel):
     generated_at: AwareDatetime
     timezone: str
     notice: str
+    owner: bool = Field(
+        default=False,
+        description="Ответ собран для владельца сервера: в нём могут быть личные источники.",
+    )
 
 
 class Material(BaseModel):

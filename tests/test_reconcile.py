@@ -70,3 +70,24 @@ def test_dates_and_groups_are_not_assignment_numbers():
 def test_consecutive_courses_are_different():
     assert not same_course("Математический анализ 1", "Математический анализ 2")
     assert same_course("Матан", "Математический анализ 2")
+
+
+@pytest.mark.parametrize(
+    ("one", "two"),
+    [
+        ("Микроэкономика", "Макроэкономика"),
+        ("Экономика", "Микроэкономика"),
+        ("Эконометрика", "Экономика"),
+        ("Теория вероятностей", "Математическая статистика"),
+        ("Алгебра", "Линейная алгебра и геометрия"),
+        ("Геометрия", "Стереогеометрия"),
+    ],
+)
+def test_courses_with_similar_names_are_different(one, two):
+    assert not same_course(one, two) and not same_course(two, one)
+
+
+def test_short_and_full_course_names_are_the_same():
+    assert same_course("Микра", "Микроэкономика")
+    assert same_course("Матстат", "Математическая статистика")
+    assert same_course("линал", "Линейная алгебра и геометрия")

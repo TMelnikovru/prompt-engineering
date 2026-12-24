@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -9,10 +9,12 @@ from fastapi.testclient import TestClient
 
 from app.api.schemas import Dashboard, DashboardMeta, DayPlan, Evidence, Source, Task
 from app.config import Settings
+from app.connectors.telegram import TelegramError
 from app.main import create_app
 from app.services.telegram_watcher import (
     ExtractedAction,
     WatchedMessage,
+    WatcherError,
     WatcherItem,
     WatcherState,
     _actions_to_watcher_items,
@@ -23,6 +25,7 @@ from app.services.telegram_watcher import (
     is_study_relevant_message,
     load_watcher_state,
     save_watcher_state,
+    scan_telegram_watcher,
     set_watcher_item_status,
 )
 
@@ -423,3 +426,28 @@ def test_decision_made_during_a_scan_survives_it(tmp_path):
     set_watcher_item_status(settings, "item", "dismissed")
     _commit_scan(settings, scan_copy)
     assert load_watcher_state(settings).items[0].status == "dismissed"
+
+
+def test_lost_telegram_login_is_not_shown_as_a_fresh_update(tmp_path, monkeypatch, freeze_clock):
+    settings = _settings(tmp_path, telegram_watcher_enabled=True)
+    worked = datetime(2026, 12, 9, 9, tzinfo=UTC)
+    state = WatcherState(last_status="connected", last_run_at=worked, watched_chats=[{"id": "1"}])
+    save_watcher_state(settings, state)
+
+    async def refuse(*args):
+        raise TelegramError("telegram_authorization_required")
+
+    monkeypatch.setattr("app.services.telegram_watcher._collect_telegram_messages", refuse)
+    freeze_clock(worked + timedelta(days=1))
+    # Чаты не читались сутки: даже до новой попытки данные уже не свежие.
+    dashboard = _sample_dashboard(settings)
+    apply_watcher_to_dashboard(dashboard, settings)
+    assert dashboard.sources[1].status == "stale"
+
+    with pytest.raises(WatcherError):
+        asyncio.run(scan_telegram_watcher(None, settings))
+    dashboard = _sample_dashboard(settings)
+    apply_watcher_to_dashboard(dashboard, settings)
+    card = dashboard.sources[1]
+    assert card.status == "error" and card.error_message
+    assert card.last_synced_at == worked, "Неудачная попытка — не обновление"

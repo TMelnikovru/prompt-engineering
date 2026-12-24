@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.connectors.wiki_course import grade_formula, parse_course_page_html
+from app.connectors.wiki_dates import find_dates
 
 MSK = ZoneInfo("Europe/Moscow")
 NOW = datetime(2026, 9, 2, 9, 0, tzinfo=UTC)
@@ -118,3 +119,28 @@ def test_formula_keeps_the_line_it_was_taken_from():
     [record] = [r for r in parse(html) if r.attributes["kind"] == "grading"]
     assert record.attributes["facts"]["formula"] == "Оитог = 0,2*ДЗ + 0,8*Экзамен"
     assert record.text.endswith("где ДЗ — домашние")
+
+
+def test_row_without_the_last_cell_does_not_lose_the_page():
+    html = """<table><tr><th>Тема</th><th>Дедлайн</th><th>ДЗ</th></tr>
+      <tr><td>Графы и деревья</td><td>20.12.2026 23:59</td></tr>
+      <tr><td>Потоки</td><td>27.12.2026</td><td>ДЗ 7</td></tr></table>"""
+    assert [f["title"] for f in facts(parse(html))] == ["Графы и деревья", "ДЗ 7"]
+
+
+@pytest.mark.parametrize(
+    ("text", "time"),
+    [
+        ("15 December 2026, 11:59 pm", "23:59"),
+        ("15 December 2026, 11:59 p.m.", "23:59"),
+        ("15 December 2026, 12:30 am", "00:30"),
+        ("15 December 2026, 9 am", "09:00"),
+        ("11:59 pm, 15 December 2026", "23:59"),
+        ("15 December 2026, 23:59", "23:59"),
+        ("15 December 2026", None),
+    ],
+)
+def test_english_time_knows_morning_from_evening(text, time):
+    [found] = find_dates(text, "2026/2027", MSK, loose=True)
+    assert found.day.isoformat() == "2026-12-15"
+    assert (found.at.strftime("%H:%M") if found.at else None) == time

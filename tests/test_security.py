@@ -181,3 +181,15 @@ def test_compose_passes_every_documented_setting():
 
 def _read(name: str) -> str:
     return (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
+
+
+def test_answer_says_whether_it_was_built_for_the_owner(owner_client, tmp_path):
+    settings = Settings(_env_file=None, demo_mode=False, local_data_dir=tmp_path)
+    with TestClient(create_app(settings)) as api:
+        assert api.get("/api/v1/dashboard").json()["meta"]["owner"] is True
+
+
+def test_guest_answer_is_marked_as_a_guest_one(tmp_path):
+    settings = Settings(_env_file=None, demo_mode=False, local_data_dir=tmp_path)
+    with TestClient(create_app(settings)) as api:
+        assert api.get("/api/v1/dashboard").json()["meta"]["owner"] is False

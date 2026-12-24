@@ -900,16 +900,6 @@
               }
             }
           },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "429": {
             "description": "Too Many Requests",
             "content": {
@@ -2375,6 +2365,12 @@
           "notice": {
             "type": "string",
             "title": "Notice"
+          },
+          "owner": {
+            "type": "boolean",
+            "title": "Owner",
+            "description": "Ответ собран для владельца сервера: в нём могут быть личные источники.",
+            "default": false
           }
         },
         "type": "object",

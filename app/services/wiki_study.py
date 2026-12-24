@@ -35,12 +35,14 @@ from app.connectors.wiki_study import (
 from app.db.models import DocumentVersion, IngestionRun, IngestionSource, SourceDocument
 from app.db.session import Database
 from app.services.dsba import dsba_materials, dsba_tasks, task_sort_key
-from app.services.ingestion import ingestion_lock, store_page
+from app.services.ingestion import SyncBusy, ingestion_lock, store_page
 from app.services.source_catalog import source_description, source_error_message
 
 logger = logging.getLogger(__name__)
 CATALOG_TTL_SECONDS = 900
-PROFILE_CACHE_TTL_SECONDS = 60
+PROFILE_CACHE_TTL_SECONDS = 600
+# Профиль с ошибками перечитываем скорее: вики могла уже ответить.
+PROFILE_RETRY_TTL_SECONDS = 60
 MAX_MEMORY_PROFILES = 128
 # Профиль, который никто не открывал две недели, в фоне не обновляем.
 UNUSED_AFTER = timedelta(days=14)
@@ -332,6 +334,31 @@ def _store_memory_profile(
     return profile
 
 
+def cached_wiki_profile(selection: WikiSelection) -> dict | None:
+    """Недавно прочитанный профиль: на такой запрос вики не нужна. Свежесть держит фон."""
+    now = clock.now(UTC)
+    mem = _MEMORY_PROFILES.get(selection.source_id)
+    if mem is None:
+        return None
+    mem.used_at = now
+    healthy = mem.status == "success" and not mem.last_error
+    ttl = PROFILE_CACHE_TTL_SECONDS if healthy else PROFILE_RETRY_TTL_SECONDS
+    if mem.synced_at <= now - timedelta(seconds=ttl):
+        return None
+    return {
+        "source_id": selection.source_id,
+        "run_id": str(uuid4()),
+        "status": mem.status,
+        "created": 0,
+        "updated": 0,
+        "unchanged": mem.document_count,
+        "errors": mem.errors,
+        "has_more": False,
+        "scope": mem.scope,
+        "cached": True,
+    }
+
+
 async def sync_wiki_profile(
     database: Database | None,
     settings: Settings,
@@ -341,26 +368,8 @@ async def sync_wiki_profile(
 ) -> dict:
     """Синхронизирует курсы выбранной программы/курса/группы с Вики ФКН."""
     source_id = selection.source_id
-    now = clock.now(UTC)
-
-    # Быстрый повторный вызов в течение 60 секунд возвращает кеш.
-    if not force:
-        mem = _MEMORY_PROFILES.get(source_id)
-        if mem:
-            mem.used_at = now
-        if mem and mem.synced_at > now - timedelta(seconds=PROFILE_CACHE_TTL_SECONDS):
-            return {
-                "source_id": source_id,
-                "run_id": str(uuid4()),
-                "status": mem.status,
-                "created": 0,
-                "updated": 0,
-                "unchanged": mem.document_count,
-                "errors": mem.errors,
-                "has_more": False,
-                "scope": mem.scope,
-                "cached": True,
-            }
+    if not force and (ready := cached_wiki_profile(selection)):
+        return ready
 
     catalog = await get_wiki_catalog(settings)
     program_obj = next((p for p in catalog.programs if p.id == selection.program), None)
@@ -401,7 +410,8 @@ async def sync_wiki_profile(
 
     # При наличии PostgreSQL сохраняем записи в БД (с историей версий и переносов сроков).
     try:
-        async with ingestion_lock(database, "hse:wiki-study:sync"):
+        # Замок свой у каждой группы: студенты из разных групп друг друга не ждут.
+        async with ingestion_lock(database, "hse:" + source_id):
             async with database.session() as session, session.begin():
                 source = await session.get(IngestionSource, source_id)
                 label = f"Вики ФКН · {program_name} · {selection.year} курс" + (
@@ -476,8 +486,8 @@ async def sync_wiki_profile(
                     "scope": scope,
                     "cached": False,
                 }
-    except SQLAlchemyError:
-        # Даже если БД временно недоступна, профиль уже готов в памяти.
+    except (SQLAlchemyError, SyncBusy):
+        # БД недоступна или эту же группу уже записывает другой запрос: профиль готов в памяти.
         return {
             "source_id": source_id,
             "run_id": str(uuid4()),

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import time
 from datetime import UTC
@@ -27,6 +28,8 @@ from app.config import Settings
 from app.connectors.base import DocumentRecord
 from app.connectors.wiki_course import parse_course_page_html, safe_url
 from app.connectors.wiki_dates import clean_space, parse_wiki_deadline
+
+logger = logging.getLogger(__name__)
 
 PROGRAM_META: dict[str, tuple[str, str, str, int]] = {
     # span_id -> (program_id, short_name, full_title, sort_order)
@@ -336,20 +339,25 @@ class WikiStudyConnector:
                     html, url = await self._page(page_title)
                 except WikiStudyError as exc:
                     return [], {"title": course_name, "code": exc.code, "subject_id": sid}
-            recs = await asyncio.to_thread(
-                parse_course_page_html,
-                html,
-                course_name=course_name,
-                subject_id=sid,
-                page_url=url,
-                base_url=self.base,
-                source_id=selection.source_id,
-                group=selection.group,
-                program=selection.program,
-                academic_year=catalog.academic_year,
-                zone=zone,
-                fetched_at=fetched_at,
-            )
+            try:
+                recs = await asyncio.to_thread(
+                    parse_course_page_html,
+                    html,
+                    course_name=course_name,
+                    subject_id=sid,
+                    page_url=url,
+                    base_url=self.base,
+                    source_id=selection.source_id,
+                    group=selection.group,
+                    program=selection.program,
+                    academic_year=catalog.academic_year,
+                    zone=zone,
+                    fetched_at=fetched_at,
+                )
+            except Exception:
+                # Страницу правят люди: необычная вёрстка одного курса не отнимает остальные.
+                logger.exception("Не удалось разобрать страницу курса %s", sid)
+                return [], {"title": course_name, "code": "wiki_page_unreadable", "subject_id": sid}
             return recs, None
 
         results = await asyncio.gather(*(fetch_one(sid) for sid in target_ids))

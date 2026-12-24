@@ -52,10 +52,15 @@ RE_DAY_MONTH = re.compile(rf"(?<!\d)(?P<d>\d{{1,2}})(?:-?го)?\s+(?P<m>{_EN}|{_
 RE_TIME_AFTER = re.compile(
     r"\s*(?:г\.|года)?\s*(?:\([^)\d]{0,30}\)\s*)?[,;(]?\s*(?:начало\s+)?"
     r"(?:в|с|до|к|at|by|from)?\s*(?P<h>\d{1,2})"
-    r"(?:(?::|\s*ч\.?\s*)(?P<mi>\d{2})|\.(?P<dot>\d{2}))(?!\d|\.\d)",
+    r"(?:(?:(?::|\s*ч\.?\s*)(?P<mi>\d{2})|\.(?P<dot>\d{2}))(?!\d|\.\d)"
+    r"(?:\s*(?P<half>[ap])\.?m\b\.?)?|\s*(?P<whole>[ap])\.?m\b\.?)",
     re.I,
 )
-RE_TIME_BEFORE = re.compile(r"(?<!\d)(?P<h>\d{1,2}):(?P<mi>\d{2})\s*(?:,|\(|на|on)?\s*$", re.I)
+RE_TIME_BEFORE = re.compile(
+    r"(?<!\d)(?P<h>\d{1,2}):(?P<mi>\d{2})(?:\s*(?P<half>[ap])\.?m\b\.?)?"
+    r"\s*(?:,|\(|на|on)?\s*$",
+    re.I,
+)
 RE_PLACEHOLDER = re.compile(r"xx\.xx|\?\?\.|\blab\s*666\b|\btba\b|\btbd\b", re.I)
 RE_ONLY_DASH = re.compile(r"^\s*[–—-]\s*$")
 
@@ -114,8 +119,12 @@ def _valid_time(match: re.Match | None) -> tuple[int, int] | None:
     dotted = groups.get("dot")
     hour, minute = int(groups["h"]), int(groups.get("mi") or dotted or 0)
     # «10.12 11.12» — это две даты, а «10.12 23.59» — дата и время.
-    if hour > 23 or minute > 59 or (dotted and minute <= 12):
+    half = (groups.get("half") or groups.get("whole") or "").lower()
+    if hour > 23 or minute > 59 or (dotted and minute <= 12 and not half):
         return None
+    if half and hour <= 12:
+        # «11:59 pm» — вечер, «12:30 am» — ночь. «23:59 pm» остаётся как написано.
+        hour = hour % 12 + (12 if half == "p" else 0)
     return hour, minute
 
 
