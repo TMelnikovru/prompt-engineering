@@ -11,7 +11,7 @@ $ShortcutPath = Join-Path $StartupDir "VASYA-HSE.lnk"
 $Shell = New-Object -ComObject WScript.Shell
 $Shortcut = $Shell.CreateShortcut($ShortcutPath)
 $Shortcut.TargetPath = $PythonW
-$Shortcut.Arguments = "-m app.serve"
+$Shortcut.Arguments = "-m app.serve --owner"
 $Shortcut.WorkingDirectory = $Root
 $Shortcut.Description = "ВАСЯ — учебный агент ФКН ВШЭ (http://127.0.0.1:8000)"
 $Shortcut.Save()

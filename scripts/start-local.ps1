@@ -27,9 +27,8 @@ $PidFile = Join-Path $DataDir "server.pid"
 $OutLog = Join-Path $DataDir "server.out.log"
 $ErrLog = Join-Path $DataDir "server.err.log"
 
-$env:HSE_PORT = "$Port"
 $proc = Start-Process -FilePath $Python `
-    -ArgumentList "-m", "app.serve" `
+    -ArgumentList "-m", "app.serve", "--port", "$Port", "--owner" `
     -WorkingDirectory $Root `
     -WindowStyle Hidden `
     -RedirectStandardOutput $OutLog `

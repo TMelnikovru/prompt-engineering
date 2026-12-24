@@ -1,6 +1,6 @@
 """Локальный запуск сайта на Windows с совместимым с psycopg циклом событий.
 
-`python -m app.serve [--port 8000]`. В Docker и на Linux используйте uvicorn напрямую.
+`python -m app.serve [--port 8000] [--owner]`. В Docker и на Linux используйте uvicorn напрямую.
 """
 
 import argparse
@@ -30,7 +30,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument(
+        "--owner",
+        action="store_true",
+        help="открыть личные источники тому, кто заходит с этого же компьютера",
+    )
     args = parser.parse_args()
+    if args.owner:
+        os.environ.setdefault("HSE_LOCAL_OWNER", "true")
     _attach_background_logs()
     server = uvicorn.Server(
         uvicorn.Config("app.main:app", host=args.host, port=args.port, use_colors=False)
