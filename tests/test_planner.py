@@ -155,3 +155,15 @@ def test_deadline_day_uses_student_timezone_not_utc():
 def test_zero_minutes_gives_an_empty_plan():
     _, plan = plan_for([task("a", due_date=NOW.date())], minutes=0)
     assert plan.blocks == [] and plan.unscheduled_task_ids == plan.at_risk_task_ids == ["a"]
+
+
+def test_exam_is_prepared_for_not_submitted():
+    now = datetime(2026, 10, 25, 12, tzinfo=MSK)
+    exam = task("exam", kind="exam", due_date=date(2026, 10, 26), minutes=60)
+    past = task("past", kind="exam", due_at=now - timedelta(hours=1), minutes=60)
+    study = task("study", kind="study", minutes=30)
+    undated = task("undated", minutes=30)
+    _, plan = build_plan([study, undated, past, exam], now, PlanPreferences(available_minutes=240))
+    assert [block.task_id for block in plan.blocks] == ["exam", "undated", "study"]
+    assert "завтра" in plan.blocks[0].reason and "Сдать" not in plan.blocks[0].reason
+    assert "закрепи" in plan.blocks[2].reason

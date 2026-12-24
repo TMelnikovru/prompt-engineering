@@ -63,8 +63,18 @@ def _duration(minutes: int) -> str:
 
 
 def _reason(task: Task, days_left: int | None, estimated: bool, student_priority: str | None):
-    if task.due_requires_confirmation:
+    if task.kind == "study":
+        text = "Срочного мало: закрепи материал курса."
+    elif task.due_requires_confirmation:
         text = "Источники расходятся в сроке: сначала уточни его."
+    elif task.kind == "exam" and days_left is not None:
+        text = (
+            "Сегодня проверка знаний: повтори главное."
+            if days_left == 0
+            else "Проверка знаний завтра: повтори материал сегодня."
+            if days_left == 1
+            else f"До проверки знаний {_days(days_left)}: готовься понемногу."
+        )
     elif days_left is None:
         text = "Срок не указан в источнике: можно заняться, если останется время."
     elif days_left < 0:
@@ -79,7 +89,7 @@ def _reason(task: Task, days_left: int | None, estimated: bool, student_priority
         text += " Срок недавно менялся."
     if student_priority == "high":
         text += " Высокий приоритет — твоя правка."
-    if estimated:
+    if estimated and task.kind != "study":
         text += f" {DEFAULT_MINUTES} мин — примерная оценка, её можно поправить."
     return text
 
@@ -159,17 +169,27 @@ def build_plan(
         # Сначала то, что ещё можно сдать в срок, затем просроченное и задания без срока.
         due, shift = _due_day(task, zone), PRIORITY_SHIFT.get(prefs.priorities.get(task.id), 0)
         if due is None:
-            return (0, 3, midnight.timestamp(), task.id) if shift < 0 else (2, 0, 0, task.id)
+            if shift < 0:
+                return (0, 3, midnight.timestamp(), task.id)
+            return (3 if task.kind == "study" else 2, 0, 0, task.id)
         days = (due - today).days
         if days < 0 or (task.due_at is not None and task.due_at <= now):
             return (1, -days, 0, task.id)
         moment = task.due_at or datetime.combine(due, time.max, zone)
         return (0, 0 if days == 0 else max(days + shift, 0.5), moment.timestamp(), task.id)
 
+    def over(task: Task) -> bool:
+        # К прошедшей контрольной готовиться поздно, а сдать её «с опозданием» нельзя.
+        if task.kind != "exam":
+            return False
+        due = _due_day(task, zone)
+        return bool(due and due < today) or bool(task.due_at and task.due_at <= now)
+
     candidates = [
         task
         for task in sorted(tasks, key=urgency)
         if task.status != "done"
+        and not over(task)
         and ((due := _due_day(task, zone)) is None or (due - today).days <= HORIZON_DAYS)
     ]
 

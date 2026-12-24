@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.schemas import ApiError, Source
 from app.db.models import AiArtifact
+from app.security import is_owner
 from app.services.analysis import AiError
 from app.services.ingestion import SyncBusy, sync_wiki
 from app.services.library import get_document, list_documents, list_sources
@@ -225,7 +226,8 @@ async def synchronize(request: Request, x_ingestion_token: Annotated[str | None,
 async def latest_summary(
     request: Request, x_ingestion_token: Annotated[str | None, Header()] = None
 ):
-    denied = operator_error(request, x_ingestion_token)
+    # Владелец читает сводку на сайте; служебный ключ нужен скриптам.
+    denied = None if is_owner(request) else operator_error(request, x_ingestion_token)
     if denied is not None:
         return denied
     database = request.app.state.database

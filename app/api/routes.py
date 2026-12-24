@@ -230,15 +230,15 @@ async def dashboard(
             result.meta.mode = "live"
             if wiki_source_id:
                 result.meta.notice = (
-                    f"Сроков найдено: {deadlines_count}, материалов: {len(result.materials)}."
+                    ""
                     if deadlines_count
                     else "На страницах твоих курсов сейчас нет будущих сроков. "
                     f"Материалов: {len(result.materials)}."
                 )
             elif include_telegram:
                 result.meta.notice = (
-                    "Подключены Telegram-каналы ФКН — лекции и события доступны в «Активностях». "
-                    "Выбери программу и группу в профиле, чтобы загрузить домашки с Вики ФКН."
+                    "Выбери программу и группу в профиле, "
+                    "чтобы увидеть задания и материалы с Вики ФКН."
                 )
             else:
                 result.meta.notice = (

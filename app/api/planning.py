@@ -26,6 +26,7 @@ class PlanTask(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1, max_length=300)
+    kind: Literal["assignment", "exam", "study"] = "assignment"
     due_at: AwareDatetime | None = None
     due_date: date | None = None
     estimated_minutes: int | None = Field(default=None, ge=1, le=6000)
@@ -88,6 +89,7 @@ def plan(request: Request, body: PlanRequest) -> DayPlan:
             id=item.id,
             title="",
             course="",
+            kind=item.kind,
             priority="medium",
             due_at=item.due_at,
             due_date=item.due_date,

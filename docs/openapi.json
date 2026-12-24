@@ -3098,6 +3098,16 @@
             "minLength": 1,
             "title": "Id"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "assignment",
+              "exam",
+              "study"
+            ],
+            "title": "Kind",
+            "default": "assignment"
+          },
           "due_at": {
             "anyOf": [
               {

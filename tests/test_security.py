@@ -57,8 +57,13 @@ def test_owner_logs_in_once_and_can_log_out(tmp_path):
     cookie = login.headers["set-cookie"]
     assert "HttpOnly" in cookie and "SameSite=lax" in cookie and TOKEN not in cookie
     assert client.get("/api/v1/telegram/watcher/status").status_code == 200
+    # Без базы сводки нет, но доступ к ней владельцу открыт.
+    summary = client.get("/api/v1/knowledge/summary")
+    assert summary.json()["error"]["code"] == "database_not_configured"
     client.delete("/api/v1/owner/session")
     assert client.get("/api/v1/telegram/watcher/status").status_code == 401
+    guest = client.get("/api/v1/knowledge/summary")
+    assert guest.json()["error"]["code"] != "database_not_configured"
 
 
 def test_owner_login_is_rate_limited(tmp_path):
