@@ -3,17 +3,17 @@
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from app import clock
 from app.api.schemas import (
     Dashboard,
     DashboardMeta,
-    DayPlan,
     Evidence,
     Material,
-    PlanBlock,
     Source,
     Task,
 )
 from app.config import Settings
+from app.services.planner import PlanPreferences, build_plan
 
 FAKE_MATERIALS = {
     "statistics": (
@@ -54,7 +54,7 @@ def get_fake_dashboard(
     *,
     now: datetime | None = None,
 ) -> Dashboard:
-    now = (now or datetime.now(ZoneInfo(settings.timezone))).astimezone(ZoneInfo(settings.timezone))
+    now = (now or clock.now(ZoneInfo(settings.timezone))).astimezone(ZoneInfo(settings.timezone))
     today = now.date()
     prefix = f"fake-{today.isoformat()}-"
 
@@ -65,7 +65,7 @@ def get_fake_dashboard(
         return [
             Evidence(
                 source_id="fake",
-                title="Фейк-данные · пример условия",
+                title="Учебный пример · пример условия",
                 quote=quote,
                 url=f"/demo/materials/{slug}",
                 external_id=prefix + slug,
@@ -151,7 +151,7 @@ def get_fake_dashboard(
             + [
                 Evidence(
                     source_id="fake",
-                    title="Фейк-данные · противоречащая версия",
+                    title="Учебный пример · противоречащая версия",
                     quote="Учебный пример, вторая версия без пояснения о переносе: защита "
                     f"{today + timedelta(days=3):%d.%m.%Y}, время не указано.",
                     url="/demo/materials/project",
@@ -177,56 +177,19 @@ def get_fake_dashboard(
         if task.id in (completed or set()):
             task.status = "done"
 
-    # Round up to the next five-minute slot; never schedule work into tomorrow.
-    cursor = now.replace(second=0, microsecond=0) + timedelta(minutes=5 - now.minute % 5)
-    midnight = datetime.combine(today + timedelta(days=1), time(), tzinfo=now.tzinfo)
-    remaining = min(available_minutes, max(0, int((midnight - cursor).total_seconds() // 60)))
-    blocks = []
-    unscheduled = []
-    reasons = {
-        "report": "Срок уже прошёл: сначала закрой короткую просроченную работу.",
-        "statistics": "Срок сегодня вечером; оставь время проверить решение.",
-        "graphs": "Срок перенесён на завтра; подготовку можно начать сегодня.",
-        "project": "Начни проект заранее, чтобы согласовать работу с командой.",
-        "reading": "Дополнительное чтение без указанного срока.",
-        "questions": "Уточни условия, прежде чем планировать защиту.",
-    }
-    for task in tasks:
-        if task.status == "done":
-            continue
-        minutes = task.estimated_minutes
-        if minutes <= remaining:
-            blocks.append(
-                PlanBlock(
-                    task_id=task.id,
-                    starts_at=cursor,
-                    minutes=minutes,
-                    reason=reasons[task.id.removeprefix(prefix)],
-                )
-            )
-            cursor += timedelta(minutes=minutes)
-            remaining -= minutes
-        else:
-            unscheduled.append(task.id)
-    note = "Пример плана рассчитан по фейк-данным. Приоритеты и длительность можно изменить."
-    if unscheduled:
-        note += " Все задания не помещаются в доступное время; оставшиеся показаны отдельно."
-    if cursor.date() != today or available_minutes > max(
-        0, int((midnight - now).total_seconds() // 60)
-    ):
-        note += " Время ограничено концом сегодняшнего дня."
+    tasks, plan = build_plan(tasks, now, PlanPreferences(available_minutes=available_minutes))
     return Dashboard(
         meta=DashboardMeta(
             mode="demo",
             generated_at=now,
             timezone=settings.timezone,
-            notice="Фейк-данные: все задания, сроки и материалы вымышлены. "
+            notice="Учебный пример: все задания, сроки и материалы вымышлены. "
             "Это демонстрация возможностей, а не данные университетских сервисов.",
         ),
         sources=[
             Source(
                 id="fake",
-                name="Фейк-данные",
+                name="Учебный пример",
                 status="connected",
                 last_synced_at=now,
                 description="Вымышленные задания и материалы для знакомства с сайтом. "
@@ -234,13 +197,7 @@ def get_fake_dashboard(
             )
         ],
         tasks=tasks,
-        plan=DayPlan(
-            date=today,
-            available_minutes=available_minutes,
-            blocks=blocks,
-            unscheduled_task_ids=unscheduled,
-            note=note,
-        ),
+        plan=plan,
         materials=[
             Material(
                 id="fake-" + slug,

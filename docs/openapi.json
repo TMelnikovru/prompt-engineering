@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "HSE Study Agent",
-    "description": "Контракт для разработки сайта учебного агента. Вики ФКН, DSBA Online по выбранной группе, библиотека PostgreSQL и сохранённые результаты ИИ-обработки. Персональные задания, план и напоминания ещё не формируются из вики.",
+    "description": "Контракт для разработки сайта учебного агента. Вики ФКН, DSBA Online по выбранной группе, сводки Telegram, библиотека PostgreSQL и сохранённые результаты ИИ-обработки. Записи Telegram и ИИ-сводки требуют X-Ingestion-Token. Готовность живых подключений зависит от настройки и последней синхронизации. Личные источники владельца сервера закрыты для гостей и требуют входа владельца.",
     "version": "0.1.0"
   },
   "paths": {
@@ -22,6 +22,23 @@
             "schema": {
               "$ref": "#/components/schemas/PreviewScenario",
               "default": "default"
+            }
+          },
+          {
+            "name": "wiki_source_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^wiki:[0-9a-f]{32}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Wiki Source Id"
             }
           },
           {
@@ -77,6 +94,44 @@
               "default": "",
               "title": "Completed"
             }
+          },
+          {
+            "name": "hidden",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 4000,
+              "default": "",
+              "title": "Hidden"
+            }
+          },
+          {
+            "name": "include_telegram",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Telegram"
+            }
+          },
+          {
+            "name": "program",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Program"
+            }
           }
         ],
         "responses": {
@@ -100,12 +155,70 @@
               }
             }
           },
+          "404": {
+            "description": "Фейк-данные отключены на сервере",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Сценарий ошибки для разработки интерфейса",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/grading": {
+      "get": {
+        "tags": [
+          "dashboard"
+        ],
+        "summary": "Формулы оценок со страниц курсов",
+        "description": "Формулы взяты со страниц Вики ФКН выбранного профиля, рядом с каждой лежит цитата. Оценки студента сервер не получает: расчёт идёт в браузере.",
+        "operationId": "grading_api_v1_grading_get",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(wiki|dsba):[0-9a-f]{32}$",
+              "title": "Source Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CourseGrading"
+                  },
+                  "title": "Response Grading Api V1 Grading Get"
                 }
               }
             }
@@ -173,6 +286,217 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plan": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "summary": "План дня с учётом часов учёбы, пар и правок студента",
+        "description": "Ничего не сохраняет. Принимает незавершённые задания, включая добавленные студентом, и возвращает план на сегодня в часовом поясе сервера.",
+        "operationId": "plan_api_v1_plan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayPlan"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calendar.ics": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "summary": "Подписка на сроки для Google, Apple и Яндекс Календаря",
+        "description": "Лента iCalendar по публичному учебному профилю. Личные источники, свои задания и отметки «Готово» в неё не входят: ссылка открывается без входа.",
+        "operationId": "calendar_api_v1_calendar_ics_get",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(wiki|dsba):[0-9a-f]{32}$",
+              "title": "Source Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/calendar": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/owner/session": {
+      "get": {
+        "tags": [
+          "Владелец"
+        ],
+        "summary": "Открыты ли личные источники",
+        "operationId": "session_api_v1_owner_session_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerState"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Владелец"
+        ],
+        "summary": "Войти по ключу владельца",
+        "operationId": "login_api_v1_owner_session_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerLogin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Владелец"
+        ],
+        "summary": "Закрыть личные источники",
+        "operationId": "logout_api_v1_owner_session_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerState"
                 }
               }
             }
@@ -312,34 +636,378 @@
         }
       }
     },
-    "/api/v1/sources": {
+    "/api/v1/integrations/classroom/status": {
       "get": {
         "tags": [
-          "knowledge"
+          "Google Classroom"
         ],
-        "summary": "Sources",
-        "operationId": "sources_api_v1_sources_get",
+        "summary": "Состояние подключения Google Classroom OAuth",
+        "operationId": "status_api_v1_integrations_classroom_status_get",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SourceView"
-                  },
-                  "type": "array",
-                  "title": "Response Sources Api V1 Sources Get"
+                  "title": "Response Status Api V1 Integrations Classroom Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/classroom/auth": {
+      "get": {
+        "tags": [
+          "Google Classroom"
+        ],
+        "summary": "Перейти к входу через Google Classroom (OAuth 2.0, только чтение)",
+        "operationId": "auth_start_api_v1_integrations_classroom_auth_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Auth Start Api V1 Integrations Classroom Auth Get"
                 }
               }
             }
           },
           "503": {
-            "description": "PostgreSQL не настроен или недоступен",
+            "description": "Service Unavailable",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/classroom/callback": {
+      "get": {
+        "tags": [
+          "Google Classroom"
+        ],
+        "summary": "Обработка ответа Google OAuth и первичная синхронизация заданий",
+        "operationId": "auth_callback_api_v1_integrations_classroom_callback_get",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/classroom/sync": {
+      "post": {
+        "tags": [
+          "Google Classroom"
+        ],
+        "summary": "Обновить задания и дедлайны из Google Classroom",
+        "operationId": "sync_api_v1_integrations_classroom_sync_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Sync Api V1 Integrations Classroom Sync Post"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/classroom/disconnect": {
+      "post": {
+        "tags": [
+          "Google Classroom"
+        ],
+        "summary": "Отключить Google Classroom и удалить локальный токен",
+        "operationId": "disconnect_api_v1_integrations_classroom_disconnect_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Disconnect Api V1 Integrations Classroom Disconnect Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/wiki/catalog": {
+      "get": {
+        "tags": [
+          "Вики ФКН"
+        ],
+        "summary": "Каталог программ, курсов, групп и предметов с Вики ФКН",
+        "description": "Читает актуальную таблицу курсов бакалавриата с главной страницы «Wiki ФКН» (ПАД, ПМИ, ПИ, КНАД, ЭАД и др.). Работает напрямую без сторонних сайтов и без БД.",
+        "operationId": "catalog_api_v1_integrations_wiki_catalog_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiCatalog"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/wiki/profile/sync": {
+      "post": {
+        "tags": [
+          "Вики ФКН"
+        ],
+        "summary": "Подключить выбранную программу, курс и группу с Вики ФКН",
+        "description": "Загружает только курсы выбранной программы и курса, а из таблиц по группам извлекает дедлайны и ссылки строго для указанной группы. Работает и с PostgreSQL, и без базы данных (в памяти процесса).",
+        "operationId": "sync_profile_api_v1_integrations_wiki_profile_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WikiSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiStudySyncResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/WikiStudySyncResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ApiError"
+                    }
+                  ],
+                  "title": "Response 502 Sync Profile Api V1 Integrations Wiki Profile Sync Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sources": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Sources",
+        "description": "Без X-Ingestion-Token возвращает только публичные источники, без Telegram.",
+        "operationId": "sources_api_v1_sources_get",
+        "parameters": [
+          {
+            "name": "x-ingestion-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ingestion-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SourceView"
+                  },
+                  "title": "Response Sources Api V1 Sources Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нужен серверный X-Ingestion-Token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Хранилище или доступ не настроены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -353,6 +1021,7 @@
           "knowledge"
         ],
         "summary": "Documents",
+        "description": "Записи Telegram требуют X-Ingestion-Token; вики и DSBA доступны без него.",
         "operationId": "documents_api_v1_documents_get",
         "parameters": [
           {
@@ -387,6 +1056,22 @@
               "default": 0,
               "title": "Offset"
             }
+          },
+          {
+            "name": "x-ingestion-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ingestion-Token"
+            }
           }
         ],
         "responses": {
@@ -400,8 +1085,18 @@
               }
             }
           },
+          "401": {
+            "description": "Нужен серверный X-Ingestion-Token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "503": {
-            "description": "PostgreSQL не настроен или недоступен",
+            "description": "Хранилище или доступ не настроены",
             "content": {
               "application/json": {
                 "schema": {
@@ -429,6 +1124,7 @@
           "knowledge"
         ],
         "summary": "Document",
+        "description": "Записи Telegram требуют X-Ingestion-Token; вики и DSBA доступны без него.",
         "operationId": "document_api_v1_documents__document_id__get",
         "parameters": [
           {
@@ -439,6 +1135,22 @@
               "type": "string",
               "format": "uuid",
               "title": "Document Id"
+            }
+          },
+          {
+            "name": "x-ingestion-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ingestion-Token"
             }
           }
         ],
@@ -453,8 +1165,18 @@
               }
             }
           },
+          "401": {
+            "description": "Нужен серверный X-Ingestion-Token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "503": {
-            "description": "PostgreSQL не настроен или недоступен",
+            "description": "Хранилище или доступ не настроены",
             "content": {
               "application/json": {
                 "schema": {
@@ -523,16 +1245,6 @@
               }
             }
           },
-          "503": {
-            "description": "PostgreSQL не настроен или недоступен",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "401": {
             "content": {
               "application/json": {
@@ -542,6 +1254,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "503": {
+            "description": "Хранилище или доступ не настроены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "409": {
             "content": {
@@ -583,6 +1305,24 @@
         ],
         "summary": "Latest Summary",
         "operationId": "latest_summary_api_v1_knowledge_summary_get",
+        "parameters": [
+          {
+            "name": "x-ingestion-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ingestion-Token"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -592,12 +1332,806 @@
               }
             }
           },
-          "503": {
-            "description": "PostgreSQL не настроен или недоступен",
+          "401": {
+            "description": "Нужен серверный X-Ingestion-Token",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Хранилище или доступ не настроены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/telegram/sync": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Synchronize Telegram",
+        "description": "Читает только HSE_TELEGRAM_CHATS. Требует предварительного входа через CLI. Сохраняет сообщения и правки в PostgreSQL; OpenAI не вызывает.",
+        "operationId": "synchronize_telegram_api_v1_integrations_telegram_sync_post",
+        "parameters": [
+          {
+            "name": "x-ingestion-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ingestion-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нужен серверный X-Ingestion-Token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Хранилище или доступ не настроены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResult"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/telegram": {
+      "get": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Telegram Digest",
+        "operationId": "telegram_digest_api_v1_knowledge_telegram_get",
+        "parameters": [
+          {
+            "name": "x-ingestion-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ingestion-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Нужен серверный X-Ingestion-Token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Хранилище или доступ не настроены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/telegram/refresh": {
+      "post": {
+        "tags": [
+          "knowledge"
+        ],
+        "summary": "Refresh Telegram Digest",
+        "description": "Передаёт выбранное окно сохранённых сообщений в OpenAI, сохраняет сводку с цитатами. Не читает Telegram. Неизменные входные данные используют кеш.",
+        "operationId": "refresh_telegram_digest_api_v1_knowledge_telegram_refresh_post",
+        "parameters": [
+          {
+            "name": "x-ingestion-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ingestion-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Нужен серверный X-Ingestion-Token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Хранилище или доступ не настроены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/recommendations": {
+      "get": {
+        "tags": [
+          "recommendations"
+        ],
+        "summary": "Рекомендации ближайших курсов и лекций из Telegram-каналов ВШЭ",
+        "description": "Извлекает лекции, семинары, курсы и события из дайджестов и анонсов Telegram-каналов (по умолчанию «ФКН НИУ ВШЭ», «ФКН внеучебка», «ФКН со звёздочкой», ЦНО ФКН и ПАД ФКН). Если PostgreSQL подключён и содержит посты, читает из БД; иначе загружает публичные каналы напрямую через t.me/s с коротким кешем.",
+        "operationId": "recommendations_api_v1_recommendations_get",
+        "parameters": [
+          {
+            "name": "interests",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 400,
+              "default": "",
+              "title": "Interests"
+            }
+          },
+          {
+            "name": "program",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Program"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "lecture",
+                    "course",
+                    "workshop",
+                    "event"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "name": "days_ahead",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 365,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Days Ahead"
+            }
+          },
+          {
+            "name": "channels",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "default": "",
+              "title": "Channels"
+            }
+          },
+          {
+            "name": "include_past",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Past"
+            }
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Refresh"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendationsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный список каналов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/recommendations/refresh": {
+      "post": {
+        "tags": [
+          "recommendations"
+        ],
+        "summary": "Обновить Telegram-каналы и пересчитать рекомендации курсов и лекций",
+        "operationId": "refresh_recommendations_api_v1_recommendations_refresh_post",
+        "parameters": [
+          {
+            "name": "interests",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 400,
+              "default": "",
+              "title": "Interests"
+            }
+          },
+          {
+            "name": "program",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Program"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "lecture",
+                    "course",
+                    "workshop",
+                    "event"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "name": "days_ahead",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 365,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Days Ahead"
+            }
+          },
+          {
+            "name": "channels",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "default": "",
+              "title": "Channels"
+            }
+          },
+          {
+            "name": "include_past",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Past"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendationsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный список каналов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/telegram/watcher/status": {
+      "get": {
+        "tags": [
+          "Telegram-агент"
+        ],
+        "summary": "Состояние Telegram-агента и список найденных изменений",
+        "operationId": "status_api_v1_telegram_watcher_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Status Api V1 Telegram Watcher Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/telegram/watcher/scan": {
+      "post": {
+        "tags": [
+          "Telegram-агент"
+        ],
+        "summary": "Проверить группы и каналы Telegram прямо сейчас",
+        "operationId": "scan_api_v1_telegram_watcher_scan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WatcherScanRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Scan Api V1 Telegram Watcher Scan Post"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/telegram/watcher/items/{item_id}/dismiss": {
+      "post": {
+        "tags": [
+          "Telegram-агент"
+        ],
+        "summary": "Отменить или скрыть изменение, найденное Telegram-агентом",
+        "operationId": "dismiss_item_api_v1_telegram_watcher_items__item_id__dismiss_post",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Dismiss Item Api V1 Telegram Watcher Items  Item Id  Dismiss Post"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/telegram/watcher/items/{item_id}/restore": {
+      "post": {
+        "tags": [
+          "Telegram-агент"
+        ],
+        "summary": "Вернуть отменённое изменение Telegram-агента обратно в ВАСЮ",
+        "operationId": "restore_item_api_v1_telegram_watcher_items__item_id__restore_post",
+        "parameters": [
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Restore Item Api V1 Telegram Watcher Items  Item Id  Restore Post"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/telegram/watcher/test-analyze": {
+      "post": {
+        "tags": [
+          "Telegram-агент"
+        ],
+        "summary": "Проверить разбор сообщения агентом и применить его в ВАСЮ",
+        "operationId": "test_analyze_api_v1_telegram_watcher_test_analyze_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatcherTestAnalyzeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Test Analyze Api V1 Telegram Watcher Test Analyze Post"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -642,6 +2176,132 @@
           "message"
         ],
         "title": "ApiErrorDetail"
+      },
+      "BusyInterval": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "time",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "time",
+            "title": "End"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "BusyInterval"
+      },
+      "ChannelStatus": {
+        "properties": {
+          "channel": {
+            "type": "string",
+            "title": "Channel"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "posts_count": {
+            "type": "integer",
+            "title": "Posts Count"
+          },
+          "events_count": {
+            "type": "integer",
+            "title": "Events Count"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error"
+            ],
+            "title": "Status"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "last_post_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Post At"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At",
+            "description": "Когда канал последний раз удалось прочитать."
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "title",
+          "posts_count",
+          "events_count",
+          "status"
+        ],
+        "title": "ChannelStatus"
+      },
+      "CourseGrading": {
+        "properties": {
+          "course": {
+            "type": "string",
+            "title": "Course"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Fetched At"
+          },
+          "formulas": {
+            "items": {
+              "$ref": "#/components/schemas/GradeFormula"
+            },
+            "type": "array",
+            "title": "Formulas"
+          }
+        },
+        "type": "object",
+        "required": [
+          "course",
+          "url",
+          "fetched_at",
+          "formulas"
+        ],
+        "title": "CourseGrading"
       },
       "Dashboard": {
         "properties": {
@@ -705,6 +2365,12 @@
           "notice": {
             "type": "string",
             "title": "Notice"
+          },
+          "owner": {
+            "type": "boolean",
+            "title": "Owner",
+            "description": "Ответ собран для владельца сервера: в нём могут быть личные источники.",
+            "default": false
           }
         },
         "type": "object",
@@ -741,6 +2407,14 @@
             },
             "type": "array",
             "title": "Unscheduled Task Ids"
+          },
+          "at_risk_task_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "At Risk Task Ids",
+            "description": "Сдать нужно сегодня, но до срока всё задание в свободное время не помещается."
           },
           "note": {
             "type": "string",
@@ -1213,6 +2887,30 @@
         ],
         "title": "Evidence"
       },
+      "GradeFormula": {
+        "properties": {
+          "formula": {
+            "type": "string",
+            "title": "Formula"
+          },
+          "quote": {
+            "type": "string",
+            "title": "Quote",
+            "description": "Строка страницы курса, из которой взята формула."
+          },
+          "heading": {
+            "type": "string",
+            "title": "Heading",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "formula",
+          "quote"
+        ],
+        "title": "GradeFormula"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1265,6 +2963,42 @@
         ],
         "title": "Material"
       },
+      "OwnerLogin": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "format": "password",
+            "title": "Token",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "OwnerLogin"
+      },
+      "OwnerState": {
+        "properties": {
+          "owner": {
+            "type": "boolean",
+            "title": "Owner"
+          },
+          "login_available": {
+            "type": "boolean",
+            "title": "Login Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "owner",
+          "login_available"
+        ],
+        "title": "OwnerState"
+      },
       "PlanBlock": {
         "properties": {
           "task_id": {
@@ -1295,6 +3029,154 @@
         ],
         "title": "PlanBlock"
       },
+      "PlanRequest": {
+        "properties": {
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/PlanTask"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Tasks"
+          },
+          "available_minutes": {
+            "type": "integer",
+            "maximum": 720.0,
+            "minimum": 0.0,
+            "title": "Available Minutes",
+            "default": 120
+          },
+          "day_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Start"
+          },
+          "day_end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day End"
+          },
+          "busy": {
+            "items": {
+              "$ref": "#/components/schemas/BusyInterval"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Busy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tasks"
+        ],
+        "title": "PlanRequest"
+      },
+      "PlanTask": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "assignment",
+              "exam",
+              "study"
+            ],
+            "title": "Kind",
+            "default": "assignment"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "estimated_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 6000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Minutes"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority",
+            "description": "Правка студента; оценка агента сюда не передаётся."
+          },
+          "due_requires_confirmation": {
+            "type": "boolean",
+            "title": "Due Requires Confirmation",
+            "default": false
+          },
+          "deadline_changed": {
+            "type": "boolean",
+            "title": "Deadline Changed",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "PlanTask",
+        "description": "Только то, что нужно для расчёта: название и текст задания на сервер не уходят."
+      },
       "PreviewScenario": {
         "type": "string",
         "enum": [
@@ -1321,6 +3203,359 @@
         },
         "type": "object",
         "title": "Readiness"
+      },
+      "RecommendationsResponse": {
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone"
+          },
+          "source_mode": {
+            "type": "string",
+            "enum": [
+              "database",
+              "live_channels",
+              "empty"
+            ],
+            "title": "Source Mode"
+          },
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelStatus"
+            },
+            "type": "array",
+            "title": "Channels"
+          },
+          "available_topics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Available Topics"
+          },
+          "total_extracted": {
+            "type": "integer",
+            "title": "Total Extracted"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecommendedEvent"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "notice": {
+            "type": "string",
+            "title": "Notice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generated_at",
+          "timezone",
+          "source_mode",
+          "channels",
+          "available_topics",
+          "total_extracted",
+          "items",
+          "notice"
+        ],
+        "title": "RecommendationsResponse"
+      },
+      "RecommendedEvent": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "lecture",
+              "course",
+              "workshop",
+              "event"
+            ],
+            "title": "Category"
+          },
+          "category_label": {
+            "type": "string",
+            "title": "Category Label"
+          },
+          "organizer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organizer"
+          },
+          "speaker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speaker"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts At",
+            "description": "Точное время начала с часовым поясом, только если указано."
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date",
+            "description": "Дата начала без времени; не подменяется на 23:59."
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "date_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Text"
+          },
+          "registration_deadline_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Deadline Date"
+          },
+          "registration_deadline_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Deadline Text"
+          },
+          "registration_closed": {
+            "type": "boolean",
+            "title": "Registration Closed",
+            "description": "Срок регистрации прошёл, а событие ещё не началось.",
+            "default": false
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "is_online": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Online"
+          },
+          "is_free": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Free"
+          },
+          "topics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Topics"
+          },
+          "is_from_digest": {
+            "type": "boolean",
+            "title": "Is From Digest",
+            "default": false
+          },
+          "details_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details Url"
+          },
+          "source_channel": {
+            "type": "string",
+            "title": "Source Channel"
+          },
+          "source_title": {
+            "type": "string",
+            "title": "Source Title"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "also_in": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Also In"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "evidence_quote": {
+            "type": "string",
+            "title": "Evidence Quote"
+          },
+          "score": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Score"
+          },
+          "urgency": {
+            "type": "string",
+            "enum": [
+              "today",
+              "soon",
+              "this_week",
+              "upcoming",
+              "later",
+              "past"
+            ],
+            "title": "Urgency"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "category",
+          "category_label",
+          "source_channel",
+          "source_title",
+          "source_url",
+          "published_at",
+          "evidence_quote",
+          "score",
+          "urgency"
+        ],
+        "title": "RecommendedEvent"
+      },
+      "SampleTelegramMessage": {
+        "properties": {
+          "chat_name": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Chat Name",
+            "default": "Учебный чат"
+          },
+          "sender": {
+            "type": "string",
+            "maxLength": 120,
+            "title": "Sender",
+            "default": "Преподаватель"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "SampleTelegramMessage"
       },
       "Source": {
         "properties": {
@@ -1560,6 +3795,17 @@
             "type": "string",
             "title": "Course"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "assignment",
+              "exam",
+              "study"
+            ],
+            "title": "Kind",
+            "description": "exam — контрольная, коллоквиум или экзамен; study — совет без срока.",
+            "default": "assignment"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -1657,6 +3903,51 @@
               }
             ],
             "title": "Previous Due At"
+          },
+          "previous_due_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Due Date"
+          },
+          "watcher_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watcher Item Id"
+          },
+          "watcher_action": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "add_task",
+                  "update_deadline",
+                  "cancel_task"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watcher Action"
+          },
+          "possibly_cancelled": {
+            "type": "boolean",
+            "title": "Possibly Cancelled",
+            "description": "В чате написали об отмене; источник курса её не подтвердил.",
+            "default": false
           }
         },
         "type": "object",
@@ -1708,6 +3999,289 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WatcherScanRequest": {
+        "properties": {
+          "wiki_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^wiki:[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wiki Source Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "WatcherScanRequest"
+      },
+      "WatcherTestAnalyzeRequest": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/SampleTelegramMessage"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Messages"
+          },
+          "wiki_source_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^wiki:[0-9a-f]{32}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wiki Source Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "title": "WatcherTestAnalyzeRequest"
+      },
+      "WikiCatalog": {
+        "properties": {
+          "academic_year": {
+            "type": "string",
+            "title": "Academic Year"
+          },
+          "source_name": {
+            "type": "string",
+            "title": "Source Name",
+            "default": "Вики ФКН"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url",
+            "default": "https://wiki.cs.hse.ru/Wiki_%D0%A4%D0%9A%D0%9D"
+          },
+          "programs": {
+            "items": {
+              "$ref": "#/components/schemas/WikiProgram"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Programs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "academic_year",
+          "programs"
+        ],
+        "title": "WikiCatalog"
+      },
+      "WikiProgram": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "years": {
+            "items": {
+              "$ref": "#/components/schemas/WikiYear"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Years"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "title",
+          "years"
+        ],
+        "title": "WikiProgram"
+      },
+      "WikiSelection": {
+        "properties": {
+          "program": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9-]+$",
+            "title": "Program"
+          },
+          "year": {
+            "type": "integer",
+            "maximum": 6.0,
+            "minimum": 1.0,
+            "title": "Year"
+          },
+          "group": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Group",
+            "default": ""
+          },
+          "sub": {
+            "type": "string",
+            "maxLength": 8,
+            "title": "Sub",
+            "default": ""
+          },
+          "subjects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Subjects"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "program",
+          "year"
+        ],
+        "title": "WikiSelection"
+      },
+      "WikiStudySyncResult": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created": {
+            "type": "integer",
+            "title": "Created"
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          },
+          "errors": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Errors"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          },
+          "scope": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Scope"
+          },
+          "source_id": {
+            "type": "string",
+            "title": "Source Id"
+          },
+          "cached": {
+            "type": "boolean",
+            "title": "Cached",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "status",
+          "created",
+          "updated",
+          "unchanged",
+          "errors",
+          "has_more",
+          "scope",
+          "source_id"
+        ],
+        "title": "WikiStudySyncResult"
+      },
+      "WikiYear": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "maximum": 6.0,
+            "minimum": 1.0,
+            "title": "Year"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "subgroups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Subgroups"
+          },
+          "subjects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Subjects"
+          },
+          "names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Names"
+          },
+          "pages": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Pages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "year",
+          "label",
+          "groups",
+          "subjects",
+          "names"
+        ],
+        "title": "WikiYear"
       }
     }
   }

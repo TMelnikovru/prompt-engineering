@@ -7,8 +7,9 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.ingestion import SyncResult, error
 from app.api.schemas import ApiError
-from app.connectors.dsba import DsbaCatalog, DsbaConnector, DsbaError, DsbaSelection
-from app.services.dsba import sync_dsba
+from app.connectors.dsba import DsbaCatalog, DsbaError, DsbaSelection
+from app.security import allow_request
+from app.services.dsba import get_dsba_catalog, sync_dsba
 from app.services.ingestion import SyncBusy
 
 router = APIRouter(prefix="/api/v1/integrations/dsba", tags=["DSBA Online"])
@@ -27,8 +28,7 @@ class DsbaSyncResult(SyncResult):
 )
 async def catalog(request: Request) -> Any:
     try:
-        async with DsbaConnector(request.app.state.settings) as connector:
-            return await connector.catalog()
+        return await get_dsba_catalog(request.app.state.settings)
     except DsbaError:
         return error(502, "dsba_catalog_unavailable", "Каталог dsba.online временно недоступен.")
 
@@ -57,6 +57,8 @@ async def synchronize(request: Request, selection: DsbaSelection) -> Any:
     database = request.app.state.database
     if database is None:
         return error(503, "database_not_configured", "База данных не настроена.")
+    if not allow_request(request, "profile-sync", limit=20, seconds=600):
+        return error(429, "too_many_requests", "Слишком много запросов. Подожди несколько минут.")
     try:
         result = await sync_dsba(database, request.app.state.settings, selection)
         # A failed refresh still returns its persisted run and source identifier.

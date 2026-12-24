@@ -15,11 +15,14 @@ import sys
 from pathlib import Path
 
 password = secrets.token_hex(32)
+owner_token = secrets.token_hex(24)
 Path(sys.argv[1]).write_text(
     "HSE_BIND_HOST=127.0.0.1\n"
     "HSE_PORT=8000\n"
     "HSE_DEMO_MODE=false\n"
     "HSE_TIMEZONE=Europe/Moscow\n"
+    "HSE_PUBLIC_URL=\n"
+    f"HSE_OWNER_TOKEN={owner_token}\n"
     "POSTGRES_DB=hse_study_agent\n"
     "POSTGRES_USER=hse_agent\n"
     f"POSTGRES_PASSWORD={password}\n"

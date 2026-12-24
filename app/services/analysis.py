@@ -235,7 +235,11 @@ async def analyze_document(database: Database, settings: Settings, document_id: 
             "processed_characters": end,
             "total_characters": len(body),
             "coverage": "complete" if end == len(body) else "partial",
-            "notice": "Кандидаты из публичной страницы; принадлежность студенту не подтверждена.",
+            "notice": (
+                "Кандидаты из письма; дедлайн подтверждается только цитатой из письма."
+                if document.source_id == "mail"
+                else "Кандидаты из публичной страницы; принадлежность студенту не подтверждена."
+            ),
         }
         return await _save(
             database, "extraction", settings.extraction_model, key, [version_id], payload, usage

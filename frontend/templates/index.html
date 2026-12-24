@@ -1,24 +1,28 @@
+{% macro icon(name) %}<svg class="icon" aria-hidden="true"><use href="{{ icons }}#{{ name }}"></use></svg>{% endmacro -%}
+{% macro asset(path) %}{{ url_for('static', path=path).path }}{% endmacro -%}
 <!doctype html>
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#1d4aa8">
-  <meta name="description" content="Учебный агент для студентов Вышки: задания, сроки и план дня.">
-  <title>Учебный агент Вышки</title>
-  <link rel="icon" href="{{ url_for('static', path='/favicon.svg').path }}" type="image/svg+xml">
-  <link rel="preload" href="{{ url_for('static', path='/fonts/HSESans-Black.woff2').path }}" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="{{ url_for('static', path='/fonts/HSESans-Regular.woff2').path }}" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="{{ url_for('static', path='/css/app.css').path }}">
-  <script type="module" src="{{ url_for('static', path='/js/app.js').path }}"></script>
-  <noscript><style>.splash { display: none; }</style></noscript>
-  <script>try { const t = JSON.parse(localStorage.getItem("hse-agent:theme")); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
+  <meta name="theme-color" content="#f7f7fa">
+  <meta name="description" content="ВАСЯ собирает задания, сроки, материалы и события студента Вышки в одном месте и раскладывает их в план на день.">
+  <title>ВАСЯ: учёба в Вышке в одном месте</title>
+  <link rel="icon" href="{{ asset('/favicon.svg') }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="preload" href="{{ asset('/fonts/HSESans-Black.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{{ asset('/fonts/HSESans-Regular.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{{ asset('/css/app.css') }}">
+  <script type="module" src="{{ asset('/js/app.js') }}"></script>
+  <noscript><style nonce="{{ nonce }}">.splash { display: none; }</style></noscript>
+  <script nonce="{{ nonce }}">try { const t = JSON.parse(localStorage.getItem("hse-agent:theme")); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; if (sessionStorage.getItem("hse-agent:seen")) document.documentElement.dataset.seen = "true"; } catch {}</script>
 </head>
-<body data-demo-mode="{{ 'true' if demo_mode else 'false' }}">
+<body data-demo-mode="{{ 'true' if demo_mode else 'false' }}" data-fake-enabled="{{ 'true' if fake_enabled else 'false' }}" data-owner="false">
   <a class="skip-link" href="#main">К содержимому</a>
 
-  <div class="splash" id="splash" role="status" aria-live="polite">
+  <div class="splash" id="splash" role="status">
     <svg class="splash-pattern" viewBox="0 0 600 720" aria-hidden="true">
       <polygon style="--i: 0" points="120,720 380,0 470,0 210,720" fill="#163a8a"/>
       <polygon style="--i: 1" points="230,720 490,0 530,0 270,720" fill="#0050cf"/>
@@ -26,44 +30,46 @@
       <polygon style="--i: 3" points="410,720 670,0 700,0 440,720" fill="#9985c5"/>
       <polygon style="--i: 4" points="470,720 640,250 640,720" fill="#b3a5dc"/>
     </svg>
-    <span class="splash-eyebrow">Учебный агент Вышки</span>
     <p class="splash-word" aria-label="Вааааась">
       <span style="--i: 0" aria-hidden="true">В</span><span style="--i: 1" aria-hidden="true">а</span><span style="--i: 2" aria-hidden="true">а</span><span style="--i: 3" aria-hidden="true">а</span><span style="--i: 4" aria-hidden="true">а</span><span style="--i: 5" aria-hidden="true">а</span><span style="--i: 6" aria-hidden="true">с</span><span style="--i: 7" aria-hidden="true">ь</span>
     </p>
-    <p class="splash-text" id="splash-text">Собираем задания и сроки, раскладываем день по полочкам.</p>
+    <p class="splash-text">Собираем задания и сроки, раскладываем день по полочкам.</p>
     <div class="splash-progress" aria-hidden="true"><span></span></div>
   </div>
 
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
-      <a class="brand" href="#today" aria-label="Учебный агент, сегодня">
+      <a class="brand" href="#today" aria-label="ВАСЯ, на сегодня">
         <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
           <rect width="40" height="40" rx="12" fill="#163a8a"/>
           <polygon class="band" points="9,30 17,10 22,10 14,30" fill="#9985c5"/>
           <polygon class="band" points="17,30 25,10 28,10 20,30" fill="#ece8f8"/>
           <polygon class="band" points="24,30 32,10 34,10 26,30" fill="#0050cf"/>
         </svg>
-        <span class="brand-text"><strong>учебный агент</strong><span>для студентов Вышки</span></span>
+        <span class="brand-text"><strong>ВАСЯ</strong><span>учёба в Вышке</span></span>
       </a>
 
       <div class="nav-wrap" id="nav-wrap">
         <span class="nav-indicator" id="nav-indicator" aria-hidden="true"></span>
-        <nav class="nav-group" aria-label="Учёба">
-          <a class="nav-link" href="#today" data-nav="today"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#today"></use></svg>Сегодня</a>
-          <a class="nav-link" href="#tasks" data-nav="tasks"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#tasks"></use></svg>Задания<span class="nav-count" id="nav-task-count"></span></a>
-          <a class="nav-link" href="#materials" data-nav="materials"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#doc"></use></svg>Материалы</a>
-          <a class="nav-link" href="#summary" data-nav="summary"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#spark"></use></svg>Сводка</a>
-          <a class="nav-link" href="#grades" data-nav="grades"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#grades"></use></svg>Оценки</a>
-          <a class="nav-link" href="#fkn" data-nav="fkn"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#campus"></use></svg>ФКН</a>
-          <a class="nav-link" href="#settings" data-nav="settings"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#settings"></use></svg>Настройки</a>
+        <nav class="nav-group" aria-label="Разделы">
+          <a class="nav-link" href="#today" data-nav="today">{{ icon('today') }}Сегодня</a>
+          <a class="nav-link" href="#tasks" data-nav="tasks">{{ icon('tasks') }}Задания<span class="nav-count" id="nav-task-count"></span></a>
+          <a class="nav-link" href="#timetable" data-nav="timetable">{{ icon('calendar') }}Расписание</a>
+          <a class="nav-link" href="#grades" data-nav="grades">{{ icon('grades') }}Оценки</a>
+          <a class="nav-link" href="#materials" data-nav="materials">{{ icon('doc') }}Материалы</a>
+          <a class="nav-link" href="#recommendations" data-nav="recommendations">{{ icon('compass') }}Активности<span class="nav-count" id="nav-rec-count"></span></a>
+          <a class="nav-link" href="#fkn" data-nav="fkn">{{ icon('campus') }}ФКН</a>
+          <a class="nav-link" href="#telegram" data-nav="telegram" data-owner-only hidden>{{ icon('chat') }}Telegram<span class="nav-count" id="nav-tg-count"></span></a>
+          <a class="nav-link" href="#summary" data-nav="summary" data-summary-only hidden>{{ icon('spark') }}Сводка</a>
         </nav>
       </div>
 
       <div class="sidebar-bottom">
-        <a class="nav-link nav-quiet" href="#sources" data-nav="sources"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#sources"></use></svg>Источники<span class="nav-alert" id="nav-source-alert" hidden></span></a>
+        <a class="nav-link nav-quiet" href="#sources" data-nav="sources">{{ icon('sources') }}Источники<span class="nav-alert" id="nav-source-alert" hidden><span class="visually-hidden">есть проблемы</span></span></a>
+        <a class="nav-link nav-quiet" href="#settings" data-nav="settings">{{ icon('settings') }}Настройки</a>
         <a class="account-link" href="#account" data-nav="account">
-          <span class="avatar" id="account-avatar" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg#account"></use></svg></span>
-          <span class="account-text"><strong id="account-name">Аккаунт</strong><span id="account-group">вход и данные</span></span>
+          <span class="avatar" id="account-avatar" aria-hidden="true">?</span>
+          <span class="account-text"><strong id="account-name">Профиль</strong><span id="account-group"></span></span>
         </a>
       </div>
       <div class="sidebar-resizer" id="sidebar-resizer" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Ширина меню" aria-controls="sidebar" title="Потяни, чтобы изменить ширину. Двойной клик вернёт исходную."></div>
@@ -71,29 +77,26 @@
 
     <main id="main" class="main" tabindex="-1">
       <header class="topbar">
-        <div class="today-block">
-          <time class="today-date" id="today-label"></time>
-        </div>
+        <time class="today-date" id="today-label"></time>
         <div class="topbar-actions">
-          <span class="sync-state" id="sync-state" data-state="loading" role="status"><span class="sync-dot" aria-hidden="true"></span><span id="sync-text">Ищем связь…</span></span>
-          <button class="button theme-button" id="theme-button" type="button" aria-label="Включить тёмную тему" aria-pressed="false">
-            <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#moon"></use></svg>
+          <span class="sync-state" id="sync-state" data-state="loading" role="status"><span class="sync-dot" aria-hidden="true"></span><span id="sync-text">Загружаем…</span></span>
+          <button class="button search-button" id="search-button" type="button" aria-label="Найти задание, материал или раздел" aria-keyshortcuts="Control+K">
+            {{ icon('search') }}<span>Найти</span><kbd>Ctrl K</kbd>
           </button>
-          <button class="button button-primary" id="refresh-button" type="button">
-            <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#refresh"></use></svg>
-            <span>Обновить план</span>
-          </button>
+          <button class="button theme-button" id="theme-button" type="button" aria-label="Включить тёмную тему">{{ icon('moon') }}</button>
+          <button class="button theme-button" id="refresh-button" type="button" aria-label="Обновить данные" title="Обновить данные">{{ icon('refresh') }}</button>
         </div>
       </header>
 
       <p id="mode-notice" class="mode-notice" role="status" hidden>
         <span class="notice-dot" aria-hidden="true"></span>
         <span id="mode-notice-text"></span>
+        <button class="link-button" id="mode-notice-action" type="button" hidden>Выбрать свою группу</button>
       </p>
 
       <div class="views" id="views">
         <section class="load-error" id="load-error" hidden>
-          <h2>Не получилось загрузить данные</h2>
+          <h2>Данные не загрузились</h2>
           <p id="load-error-text"></p>
           <button class="button button-primary" id="retry-button" type="button">Попробовать ещё раз</button>
         </section>
@@ -105,35 +108,42 @@
               <h1 class="hero-title" id="hero-title"></h1>
               <dl class="hero-facts" id="hero-facts"></dl>
             </div>
-            <svg class="hero-pattern" viewBox="0 0 360 260" aria-hidden="true">
-              <polygon style="--i: 0" points="0,260 96,0 150,0 54,260" fill="#163a8a"/>
-              <polygon style="--i: 1" points="70,260 166,0 196,0 100,260" fill="#0050cf"/>
-              <polygon style="--i: 2" points="120,260 216,0 276,0 180,260" fill="#ece8f8"/>
-              <polygon style="--i: 3" points="196,260 292,0 312,0 216,260" fill="#9985c5"/>
-              <polygon style="--i: 4" points="236,260 332,0 360,0 360,10 268,260" fill="#b3a5dc"/>
-              <polygon style="--i: 5" points="290,260 360,70 360,260" fill="#b3a5dc"/>
-            </svg>
+            <div class="fortnight-wrap">
+              <h2 class="visually-hidden">Сроки на две недели</h2>
+              <ol class="fortnight" id="fortnight"></ol>
+            </div>
           </section>
+
+          <form class="quick-add" id="quick-add" autocomplete="off">
+            <label class="quick-add-field">
+              <span class="visually-hidden">Новое задание</span>
+              {{ icon('plus') }}
+              <input class="input" id="quick-add-input" type="text" maxlength="300" enterkeyhint="done" placeholder="Матан: листок 5 к пятнице 18:00, 2 часа" aria-describedby="quick-add-hint">
+            </label>
+            <button class="button button-primary" type="submit">Добавить</button>
+            <p class="settings-hint" id="quick-add-hint" aria-live="polite">Пиши как в заметках: ВАСЯ сам поймёт день, время и длительность.</p>
+          </form>
 
           <div class="today-grid">
             <section class="panel panel-plan" aria-labelledby="plan-title">
               <div class="panel-heading">
                 <h2 class="panel-title" id="plan-title">План на сегодня</h2>
-                <a class="panel-link" href="#settings">Изменить время</a>
+                <a class="panel-link" href="#settings">Часы учёбы</a>
               </div>
-              <div class="budget-track" aria-hidden="true"><span class="budget-fill" id="budget-fill"></span></div>
-              <ol class="plan-list" id="plan-list"></ol>
+              <div class="budget">
+                <div class="budget-track" aria-hidden="true"><span class="budget-fill" id="budget-fill"></span></div>
+                <p class="budget-text" id="budget-text"></p>
+              </div>
+              <div class="plan-risk" id="plan-risk" role="status" hidden></div>
+              <ol class="plan-list" id="plan-list" tabindex="-1"></ol>
               <div class="empty-state" id="plan-empty" hidden>
-                <strong>Плана пока нет</strong>
-                <p>Расписание появится, когда источники пришлют задания.</p>
+                <strong id="plan-empty-title"></strong>
+                <p id="plan-empty-text"></p>
               </div>
               <div class="overload" id="overload" hidden>
                 <div class="overload-head">
-                  <div>
-                    <p class="overload-title" id="overload-title"></p>
-                    <p class="overload-text" id="overload-text"></p>
-                  </div>
-                  <a class="button button-ghost" href="#settings">Добавить время</a>
+                  <p class="overload-title" id="overload-title"></p>
+                  <a class="button button-ghost rec-btn-sm" href="#settings">Добавить время</a>
                 </div>
                 <ul class="overload-list" id="overload-list"></ul>
               </div>
@@ -145,123 +155,282 @@
                 <h2 class="panel-title" id="deadlines-title">Ближайшие сроки</h2>
                 <a class="panel-link" href="#tasks">Все задания</a>
               </div>
-              <ul class="deadline-list" id="deadline-list"></ul>
+              <ul class="deadline-list" id="deadline-list" tabindex="-1"></ul>
               <div class="empty-state" id="deadlines-empty" hidden>
                 <strong>Сроков пока нет</strong>
-                <p>Сроки появятся вместе с первыми заданиями из источников.</p>
+                <p>Когда на страницах курсов появится срок, он встанет сюда. Свой можно добавить строкой выше.</p>
               </div>
             </section>
           </div>
 
-          <section class="panel" aria-labelledby="strip-title">
+          <section class="panel" id="today-recommendations-panel" aria-labelledby="today-rec-title">
             <div class="panel-heading">
-              <h2 class="panel-title" id="strip-title">Источники</h2>
-              <a class="panel-link" href="#sources" id="strip-summary"></a>
+              <h2 class="panel-title" id="today-rec-title">Куда сходить</h2>
+              <a class="panel-link" href="#recommendations" id="today-rec-summary">Все активности</a>
             </div>
-            <ul class="source-strip" id="source-strip"></ul>
+            <ul class="today-rec-grid" id="today-rec-list"></ul>
+            <div class="empty-state" id="today-rec-empty" hidden>
+              <strong>Ближайших событий не нашлось</strong>
+              <p>ВАСЯ проверяет открытые каналы факультета и покажет новые, как только они появятся.</p>
+            </div>
           </section>
         </section>
 
         <section class="view" id="view-tasks" data-view="tasks" tabindex="-1" aria-labelledby="tasks-title" hidden>
           <div class="view-heading">
-            <div>
-              <h1 class="view-title" id="tasks-title">Задания</h1>
-            </div>
+            <h1 class="view-title" id="tasks-title">Задания</h1>
+            <button class="button button-primary" type="button" data-new-task>{{ icon('plus') }}Добавить своё</button>
           </div>
           <div class="toolbar">
-            <div class="segmented" role="group" aria-label="Фильтр по сроку">
-              <button type="button" data-filter="all" aria-pressed="true">Все задания</button>
+            <div class="segmented" role="group" aria-label="Какие задания показать">
+              <button type="button" data-filter="all" aria-pressed="true">Все</button>
               <button type="button" data-filter="today" aria-pressed="false">Сегодня</button>
               <button type="button" data-filter="week" aria-pressed="false">Неделя</button>
               <button type="button" data-filter="no-deadline" aria-pressed="false">Без срока</button>
               <button type="button" data-filter="done" aria-pressed="false">Готово</button>
             </div>
-            <label class="select-wrap">Курс
-              <select class="select" id="course-filter"><option value="">Все курсы</option></select>
-            </label>
+            <div class="toolbar-group">
+              <button class="toggle" id="day-filter" type="button" aria-pressed="true" title="Показать все дни" hidden><span id="day-filter-text"></span>{{ icon('close') }}</button>
+              <label class="select-wrap">Курс
+                <select class="select" id="course-filter"><option value="">Все курсы</option></select>
+              </label>
+              <button class="button button-ghost" id="tasks-restore-hidden" type="button" hidden>Вернуть скрытые</button>
+            </div>
           </div>
-          <ul class="task-list" id="task-list"></ul>
-          <div class="empty-state" id="tasks-empty" hidden>
-            <strong id="tasks-empty-title">Здесь пока свободно</strong>
-            <p id="tasks-empty-text">Для выбранного фильтра заданий нет.</p>
+          <div class="task-groups" id="task-list" tabindex="-1"></div>
+        </section>
+
+        <section class="view" id="view-timetable" data-view="timetable" tabindex="-1" aria-labelledby="tt-title" hidden>
+          <div class="view-heading">
+            <div>
+              <h1 class="view-title" id="tt-title">Расписание</h1>
+              <p class="view-lead">Пары, сроки, лекции и план дня в одной неделе. На время пар ВАСЯ ничего не ставит.</p>
+            </div>
+            <div class="tt-week-nav">
+              <button class="button button-ghost rec-btn-sm" id="tt-prev-week" type="button" aria-label="Предыдущая неделя">{{ icon('left') }}</button>
+              <button class="button button-ghost rec-btn-sm" id="tt-this-week" type="button"><span id="tt-week-range">Эта неделя</span></button>
+              <button class="button button-ghost rec-btn-sm" id="tt-next-week" type="button" aria-label="Следующая неделя">{{ icon('right') }}</button>
+            </div>
+          </div>
+
+          <div class="toolbar tt-toolbar">
+            <div class="segmented" role="group" aria-label="Показать в расписании">
+              <button type="button" data-tt-filter="all" aria-pressed="true">Всё</button>
+              <button type="button" data-tt-filter="class" aria-pressed="false">Пары</button>
+              <button type="button" data-tt-filter="deadline" aria-pressed="false">Сроки</button>
+              <button type="button" data-tt-filter="lecture" aria-pressed="false">Лекции</button>
+              <button type="button" data-tt-filter="event" aria-pressed="false">События</button>
+              <button type="button" data-tt-filter="plan" aria-pressed="false">План дня</button>
+            </div>
+            <button class="button button-ghost" id="tt-clear" type="button" hidden>Удалить пары из файла</button>
+            <details class="tt-add-wrap" id="tt-add-details">
+              <summary class="button button-primary rec-btn-sm">Добавить пары</summary>
+              <form class="panel tt-add-form" id="tt-add-form">
+                <div class="tt-import">
+                  <div>
+                    <h2 class="rec-subhead">Файл из РУЗ</h2>
+                    <p class="settings-hint">Открой своё расписание на ruz.hse.ru, скачай календарь (.ics) и выбери файл здесь. ВАСЯ прочитает его в браузере, на сервер файл не уйдёт.</p>
+                  </div>
+                  <label class="button button-ghost file-button">Выбрать файл<input class="visually-hidden" type="file" id="tt-file" accept=".ics,text/calendar"></label>
+                </div>
+                <h2 class="rec-subhead">Или впиши пару</h2>
+                <div class="tt-add-fields">
+                  <label class="field">День недели
+                    <select class="select" name="dow" id="tt-day-select"></select>
+                  </label>
+                  <label class="field">Пара (звонки ВШЭ)
+                    <select class="select" name="slot" id="tt-slot"></select>
+                  </label>
+                  <label class="field">Предмет
+                    <input class="input" name="course" list="tt-course-options" placeholder="Например, Calculus 1" required autocomplete="off">
+                    <datalist id="tt-course-options"></datalist>
+                  </label>
+                  <label class="field">Формат
+                    <select class="select" name="kind">
+                      <option value="Лекция">Лекция</option>
+                      <option value="Семинар">Семинар</option>
+                      <option value="Практика">Практика</option>
+                    </select>
+                  </label>
+                  <label class="field">Аудитория / ссылка
+                    <input class="input" name="room" placeholder="R204 или Онлайн" autocomplete="off">
+                  </label>
+                </div>
+                <div class="rec-channels-form-actions">
+                  <button class="button button-primary rec-btn-sm" type="submit">Сохранить пару</button>
+                  <span class="settings-hint">Пара повторяется каждую неделю.</span>
+                </div>
+              </form>
+            </details>
+          </div>
+
+          <div class="tt-grid" id="tt-grid"></div>
+
+          <section class="panel" aria-labelledby="tt-courses-title">
+            <div class="panel-heading">
+              <h2 class="panel-title" id="tt-courses-title">Твои курсы</h2>
+              <a class="panel-link" href="#materials">Все материалы</a>
+            </div>
+            <div class="tt-courses-grid" id="tt-courses"></div>
+          </section>
+        </section>
+
+        <section class="view" id="view-recommendations" data-view="recommendations" tabindex="-1" aria-labelledby="rec-title" hidden>
+          <div class="view-heading">
+            <div>
+              <h1 class="view-title" id="rec-title">Активности</h1>
+              <p class="view-lead">Лекции, семинары, курсы и хакатоны из открытых Telegram-каналов факультета.</p>
+            </div>
+            <button class="button button-ghost" id="rec-refresh" type="button">
+              {{ icon('refresh') }}
+              <span>Обновить каналы</span>
+            </button>
+          </div>
+
+          <p class="mode-notice" id="rec-notice" role="status" hidden></p>
+
+          <section class="panel rec-controls-panel" aria-label="Каналы и интересы">
+            <div class="rec-subblock">
+              <h2 class="rec-subhead">Что тебе интересно</h2>
+              <div class="rec-interests" id="rec-interests" role="group" aria-label="Темы интересов"></div>
+            </div>
+            <details class="rec-channels">
+              <summary>Каналы, которые читает ВАСЯ</summary>
+              <div class="rec-channels-list" id="rec-channels-list"></div>
+              <form class="rec-channels-form" id="rec-channels-form">
+                <label class="field">Свой список каналов, через запятую
+                  <input class="input" id="rec-channels-input" type="text" placeholder="@fcs_hse, @fcs_life, @sci_fcs, @cshsedpo, @dsba_hse" autocomplete="off">
+                </label>
+                <p class="settings-hint">Подходят открытые каналы: те, что видны в браузере без входа в Telegram.</p>
+                <div class="rec-channels-form-actions">
+                  <button class="button button-primary rec-btn-sm" type="submit">Применить</button>
+                  <button class="button button-ghost rec-btn-sm" id="rec-channels-reset" type="button">Вернуть каналы ФКН</button>
+                </div>
+              </form>
+            </details>
+          </section>
+
+          <div class="toolbar rec-toolbar">
+            <div class="segmented" role="group" aria-label="Категория событий">
+              <button type="button" data-rec-cat="all" aria-pressed="true">Все</button>
+              <button type="button" data-rec-cat="lecture" aria-pressed="false">Лекции и семинары</button>
+              <button type="button" data-rec-cat="course" aria-pressed="false">Курсы и школы</button>
+              <button type="button" data-rec-cat="workshop" aria-pressed="false">Хакатоны</button>
+              <button type="button" data-rec-cat="event" aria-pressed="false">События</button>
+              <button type="button" data-rec-cat="saved" aria-pressed="false">Избранное</button>
+            </div>
+            <div class="toolbar-group">
+              <label class="search rec-search">
+                <span class="visually-hidden">Поиск по курсам и лекциям</span>
+                {{ icon('search') }}
+                <input class="input" id="rec-search" type="search" placeholder="Найти лекцию, курс или тему" autocomplete="off">
+              </label>
+              <label class="select-wrap">Когда
+                <select class="select" id="rec-horizon">
+                  <option value="">Все будущие</option>
+                  <option value="7">В ближайшие 7 дней</option>
+                  <option value="30">В ближайший месяц</option>
+                </select>
+              </label>
+              <button class="button button-ghost rec-btn-sm" id="rec-restore-hidden" type="button" hidden>Показать скрытые</button>
+            </div>
+          </div>
+
+          <div class="rec-grid" id="rec-list"></div>
+          <div class="empty-state" id="rec-empty" hidden>
+            <strong>Ничего не нашлось</strong>
+            <p>Сбрось фильтр или выбери срок побольше.</p>
           </div>
         </section>
 
-        <section class="view" id="view-sources" data-view="sources" tabindex="-1" aria-labelledby="sources-title" hidden>
+        <section class="view" id="view-telegram" data-view="telegram" tabindex="-1" aria-labelledby="tg-view-title" hidden>
           <div class="view-heading">
             <div>
-              <h1 class="view-title" id="sources-title">Источники</h1>
-              <p class="view-lead" id="sources-lead"></p>
+              <h1 class="view-title" id="tg-view-title">Telegram</h1>
+              <p class="view-lead">ВАСЯ читает твои учебные чаты и ловит новые задания, материалы и переносы сроков. Этот раздел видишь только ты, владелец сервера.</p>
             </div>
+            <button class="button button-primary" id="watcher-scan-button" type="button">
+              {{ icon('refresh') }}
+              <span>Проверить Telegram</span>
+            </button>
           </div>
-          <p class="settings-hint">DSBA загружается по данным профиля и обновляется автоматически.</p>
-          <ul class="source-grid" id="source-grid"></ul>
-          <div class="callout">
-            <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#info"></use></svg>
-            <p>Если один источник сломался, остальные продолжают обновляться. PDF агент берёт из подключённых источников.</p>
-          </div>
+
+          <section class="panel watcher-panel" id="watcher-panel" aria-labelledby="watcher-title">
+            <div class="panel-heading">
+              <div>
+                <h2 class="panel-title" id="watcher-title">Находки из чатов</h2>
+                <p class="settings-hint" id="watcher-subtitle">Они сразу попадают в «Задания» и в план дня. Каждую можно отменить.</p>
+              </div>
+            </div>
+            <div class="watcher-badges" id="watcher-badges"></div>
+            <p class="source-error" id="watcher-error" hidden></p>
+            <div class="watcher-setup" id="watcher-setup" hidden><strong>Чтобы заработало полностью:</strong><ul id="watcher-setup-steps"></ul></div>
+            <details class="watcher-test-wrap" id="watcher-test-details">
+              <summary class="panel-link">Проверить на своём сообщении</summary>
+              <form class="watcher-test-form" id="watcher-test-form">
+                <div class="watcher-test-row">
+                  <label class="field">Чат / предмет
+                    <input class="input" name="chat_name" value="C++ / ДМ (тест)" autocomplete="off">
+                  </label>
+                  <label class="field">Отправитель
+                    <input class="input" name="sender" value="Преподаватель" autocomplete="off">
+                  </label>
+                </div>
+                <label class="field">Текст сообщения из Telegram
+                  <textarea class="input watcher-textarea" name="text" rows="3" placeholder="Например: Ребята, КР по ДМ переносится на 18.12, а новый контест 6 по C++ открыт до 15.12 23:59" required></textarea>
+                </label>
+                <div class="rec-channels-form-actions">
+                  <button class="button button-primary rec-btn-sm" type="submit">Разобрать</button>
+                  <span class="settings-hint">Результат попадёт в «Задания», его можно отменить.</span>
+                </div>
+              </form>
+            </details>
+            <div class="watcher-items-block">
+              <ul class="watcher-items-list" id="watcher-items-list"></ul>
+              <p class="settings-hint" id="watcher-items-empty">Пока ничего не найдено. Нажми «Проверить Telegram» или попробуй своё сообщение.</p>
+            </div>
+          </section>
+
+          <details class="panel tg-digest-details" id="tg-digest-details">
+            <summary class="panel-heading tg-digest-summary">
+              <div>
+                <h2 class="panel-title">Сводка переписки</h2>
+                <p class="settings-hint">Что обсуждали и о чём договорились. Нужен ключ HSE_INGESTION_TOKEN.</p>
+              </div>
+              <span class="panel-link">Развернуть</span>
+            </summary>
+            <div class="tg-digest-body">
+              <form id="tg-access-form" class="tg-access-form">
+                <label class="field">Ключ оператора
+                  <input class="input" id="tg-access-token" type="password" autocomplete="off" required>
+                </label>
+                <div class="rec-channels-form-actions">
+                  <button class="button button-primary rec-btn-sm" type="submit">Открыть сводку</button>
+                  <span class="settings-hint">Вкладка забудет ключ, когда ты её закроешь.</span>
+                </div>
+              </form>
+              <div class="rec-channels-form-actions" id="tg-digest-controls" hidden>
+                <button class="button button-primary rec-btn-sm" id="tg-digest-refresh" type="button">Прочитать чаты</button>
+                <button class="button button-ghost rec-btn-sm" id="tg-digest-logout" type="button">Закрыть доступ</button>
+              </div>
+              <p class="settings-hint" id="tg-digest-feedback" role="status" aria-live="polite"></p>
+              <div class="tg-digest-output" id="tg-digest-connection" hidden></div>
+              <div class="tg-digest-output" id="tg-digest-content" hidden></div>
+            </div>
+          </details>
         </section>
 
-        <section class="view" id="view-settings" data-view="settings" tabindex="-1" aria-labelledby="settings-title" hidden>
+        <section class="view" id="view-grades" data-view="grades" tabindex="-1" aria-labelledby="grades-title" hidden>
           <div class="view-heading">
             <div>
-              <h1 class="view-title" id="settings-title">Настройки</h1>
-              <p class="view-lead" id="settings-mode-hint">Настройки запоминает этот браузер.</p>
+              <h1 class="view-title" id="grades-title">Оценки</h1>
+              <p class="view-lead">Впиши свои баллы, и ВАСЯ посчитает по формуле курса, сколько нужно на экзамене. Оценки хранятся только в этом браузере.</p>
             </div>
-            <a class="button button-ghost" href="#account">Учебный профиль</a>
+            <button class="button button-primary" id="grade-add" type="button">{{ icon('plus') }}Добавить курс</button>
           </div>
-          <form class="settings-form" id="settings-form">
-            <fieldset class="settings-card">
-              <legend>Время на учёбу сегодня</legend>
-              <p class="settings-hint">Агент ставит в план столько, сколько ты успеешь.</p>
-              <div class="choice-row">
-                <label class="choice"><input type="radio" name="minutes" value="60"><span>1 ч</span></label>
-                <label class="choice"><input type="radio" name="minutes" value="120"><span>2 ч</span></label>
-                <label class="choice"><input type="radio" name="minutes" value="180"><span>3 ч</span></label>
-                <label class="choice"><input type="radio" name="minutes" value="240"><span>4 ч</span></label>
-              </div>
-            </fieldset>
-            <fieldset class="settings-card">
-              <legend>Напоминания</legend>
-              <p class="settings-hint">Выбор канала и времени сохраняется в браузере. Отправка напоминаний ещё не подключена.</p>
-              <div class="choice-row">
-                <label class="choice"><input type="checkbox" name="channel" value="site"><span>Сайт</span></label>
-                <label class="choice"><input type="checkbox" name="channel" value="telegram"><span>Telegram</span></label>
-                <label class="choice"><input type="checkbox" name="channel" value="mail"><span>Почта</span></label>
-              </div>
-              <label class="field">Когда напомнить
-                <select class="select" name="remind">
-                  <option value="1440">За сутки</option>
-                  <option value="180">За 3 часа</option>
-                  <option value="60">За час</option>
-                </select>
-              </label>
-            </fieldset>
-            <fieldset class="settings-card">
-              <legend>Оформление</legend>
-              <p class="settings-hint">Тема меняется сразу. Браузер её запомнит.</p>
-              <div class="choice-row">
-                <label class="choice"><input type="radio" name="theme" value="system"><span>Как в системе</span></label>
-                <label class="choice"><input type="radio" name="theme" value="light"><span>Светлая</span></label>
-                <label class="choice"><input type="radio" name="theme" value="dark"><span>Тёмная</span></label>
-              </div>
-            </fieldset>
-            <fieldset class="settings-card">
-              <legend>Обновление и время</legend>
-              <label class="field">Проверять источники
-                <select class="select" name="sync">
-                  <option value="15">Каждые 15 минут</option>
-                  <option value="30">Каждые 30 минут</option>
-                  <option value="60">Раз в час</option>
-                </select>
-              </label>
-              <p class="settings-hint" id="settings-zone"></p>
-            </fieldset>
-            <div class="settings-actions">
-              <button class="button button-primary" type="submit">Сохранить</button>
-              <span class="settings-hint" id="settings-saved" role="status"></span>
-            </div>
-          </form>
+          <p class="mode-notice" id="grades-overview" hidden></p>
+          <ul class="grade-list" id="grade-list" tabindex="-1"></ul>
+          <div id="grades-empty"></div>
         </section>
 
         <section class="view" id="view-materials" data-view="materials" tabindex="-1" aria-labelledby="materials-title" hidden>
@@ -271,8 +440,8 @@
           <div class="toolbar materials-toolbar">
             <label class="search">
               <span class="visually-hidden">Поиск по материалам</span>
-              <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#search"></use></svg>
-              <input class="input" id="materials-search" type="search" placeholder="Найти материал или задание" autocomplete="off">
+              {{ icon('search') }}
+              <input class="input" id="materials-search" type="search" placeholder="Лекция, листок или курс" autocomplete="off">
             </label>
             <div class="toolbar-group">
               <button class="toggle" id="materials-today" type="button" aria-pressed="false">Нужно сегодня<span class="toggle-count" id="materials-today-count"></span></button>
@@ -282,17 +451,110 @@
             </div>
           </div>
           <div class="materials" id="materials-list"></div>
-          <div class="empty-state" id="materials-empty" hidden>
-            <strong id="materials-empty-title"></strong>
-            <p id="materials-empty-text"></p>
+        </section>
+
+        <section class="view" id="view-sources" data-view="sources" tabindex="-1" aria-labelledby="sources-title" hidden>
+          <div class="view-heading">
+            <div>
+              <h1 class="view-title" id="sources-title">Источники</h1>
+              <p class="view-lead">Откуда ВАСЯ берёт задания. Если один источник сломался, остальные продолжают обновляться.</p>
+            </div>
           </div>
+          <div class="source-groups" id="source-groups"></div>
+          <section class="panel" id="owner-login" aria-labelledby="owner-title" hidden>
+            <div>
+              <h2 class="panel-title" id="owner-title">Это твой сервер?</h2>
+              <p class="settings-hint">Введи ключ владельца, и здесь появятся твои почта, Classroom и чаты.</p>
+            </div>
+            <form class="owner-form" id="owner-form">
+              <label class="field">Ключ владельца
+                <input class="input" name="token" type="password" autocomplete="current-password" required maxlength="200">
+              </label>
+              <button class="button button-primary" type="submit">Войти</button>
+            </form>
+          </section>
+          <div class="owner-state" id="owner-state" hidden>
+            <p class="settings-hint">Ты вошёл как владелец сервера.</p>
+            <button class="button button-ghost" id="owner-logout" type="button">Закрыть личные источники</button>
+          </div>
+        </section>
+
+        <section class="view" id="view-settings" data-view="settings" tabindex="-1" aria-labelledby="settings-title" hidden>
+          <div class="view-heading">
+            <div>
+              <h1 class="view-title" id="settings-title">Настройки</h1>
+              <p class="view-lead">Сохраняются сразу, в этом браузере.</p>
+            </div>
+            <span class="settings-hint" id="settings-saved" role="status"></span>
+          </div>
+          <form class="settings-form" id="settings-form">
+            <fieldset class="settings-card">
+              <legend>Время на учёбу</legend>
+              <label class="field range-field"><span>В день, не считая пар <output id="minutes-value"></output></span>
+                <input type="range" name="minutes" min="30" max="480" step="30">
+              </label>
+              <div class="hours-row">
+                <label class="field">Не раньше<input class="input" type="time" name="dayStart"></label>
+                <label class="field">Не позже<input class="input" type="time" name="dayEnd"></label>
+              </div>
+              <p class="signup-error" id="hours-error" role="alert" hidden>«Не позже» должно быть после «не раньше».</p>
+              <p class="settings-hint">Если стереть время, план начнётся с текущей минуты и может занять ночь.</p>
+              <p class="settings-hint" id="settings-zone"></p>
+            </fieldset>
+
+            <fieldset class="settings-card">
+              <legend>Сроки в твоём календаре</legend>
+              <div class="calendar-ready" id="calendar-ready">
+                <p class="settings-hint">Подпишись один раз: новые сроки и переносы придут в календарь сами, а он напомнит, даже когда ВАСЯ закрыт.</p>
+                <div class="choice-row">
+                  <a class="button button-primary" id="calendar-open" href="#settings">{{ icon('calendar') }}Подписаться</a>
+                  <a class="button button-ghost" id="calendar-google" href="#settings" target="_blank" rel="noopener noreferrer">Google Календарь</a>
+                </div>
+                <label class="field">Ссылка для других календарей
+                  <span class="copy-row"><input class="input" id="calendar-url" type="text" readonly><button class="button button-ghost" id="calendar-copy" type="button">Скопировать</button></span>
+                </label>
+                <p class="settings-hint" id="calendar-local" hidden>ВАСЯ открыт на твоём компьютере, поэтому Google и телефон эту ссылку не увидят. Подпишется только календарь на этом же компьютере.</p>
+                <p class="settings-hint">Свои задания в подписку не попадают: они есть только в этом браузере.</p>
+              </div>
+              <p class="settings-hint" id="calendar-missing">Подписка появится, когда ты выберешь программу и группу в <a href="#account">профиле</a>.</p>
+            </fieldset>
+
+            <fieldset class="settings-card">
+              <legend>Напоминания в браузере</legend>
+              <label class="switch"><input type="checkbox" name="notify"><span>Присылать уведомления</span></label>
+              <div class="choice-row" role="group" aria-label="Когда напомнить">
+                <label class="choice"><input type="checkbox" name="remind" value="1440"><span>За сутки</span></label>
+                <label class="choice"><input type="checkbox" name="remind" value="180"><span>За 3 часа</span></label>
+                <label class="choice"><input type="checkbox" name="remind" value="60"><span>За час</span></label>
+              </div>
+              <p class="settings-hint">Приходят, пока ВАСЯ открыт хотя бы в одной вкладке, и только о сроках с точным временем.</p>
+            </fieldset>
+
+            <fieldset class="settings-card">
+              <legend>Оформление</legend>
+              <div class="choice-row">
+                <label class="choice"><input type="radio" name="theme" value="system"><span>Как в системе</span></label>
+                <label class="choice"><input type="radio" name="theme" value="light"><span>Светлая</span></label>
+                <label class="choice"><input type="radio" name="theme" value="dark"><span>Тёмная</span></label>
+              </div>
+            </fieldset>
+
+            <fieldset class="settings-card">
+              <legend>Копия данных</legend>
+              <p class="settings-hint">Свои задания, пары, оценки и отметки живут только в этом браузере. Сохрани файл, чтобы перенести их на телефон или другой компьютер: там они добавятся к тому, что уже есть.</p>
+              <div class="choice-row">
+                <button class="button button-ghost" id="backup-save" type="button">Сохранить файл</button>
+                <label class="button button-ghost file-button">Загрузить файл<input class="visually-hidden" type="file" id="backup-file" accept=".json,application/json"></label>
+              </div>
+            </fieldset>
+          </form>
         </section>
 
         <section class="view" id="view-summary" data-view="summary" tabindex="-1" aria-labelledby="summary-title" hidden>
           <div class="view-heading">
             <div>
               <h1 class="view-title" id="summary-title">Сводка</h1>
-              <p class="view-lead">Обзор выбранного примера или последняя ИИ-сводка учебных страниц в реальном режиме.</p>
+              <p class="view-lead">Короткий пересказ учебных страниц. Сроки сверяй с источниками.</p>
             </div>
             <button class="button button-ghost" id="summary-refresh" type="button">Обновить сводку</button>
           </div>
@@ -303,26 +565,26 @@
           <div class="view-heading">
             <div>
               <h1 class="view-title" id="fkn-title">ФКН</h1>
-              <p class="view-lead">Путеводитель по сервисам факультета. Данные с cs.hse.ru и hse.ru на 25 октября 2026.</p>
+              <p class="view-lead">Куда идти со стипендией, факультативом, проектом или справкой. Сверено с cs.hse.ru и hse.ru 25 октября 2026.</p>
             </div>
           </div>
-          <div class="guide-next">
+          <div class="guide-next" data-until="2027-02-01">
             <span class="eyebrow">Ближайший срок</span>
             <strong>Запись на весенние факультативы до 1 февраля</strong>
-            <a class="guide-link" href="https://cs.hse.ru/electives" target="_blank" rel="noopener noreferrer">Список факультативов<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
+            <a class="guide-link" href="https://cs.hse.ru/electives" target="_blank" rel="noopener noreferrer">Список факультативов{{ icon('external') }}</a>
           </div>
           <div class="guide-grid">
             <article class="guide-card">
               <h2 class="guide-title">Выбор курсов</h2>
               <ul class="soon-points">
-                <li>Факультативы ФКН: запись на весенние до 1 февраля, на осенние с 14 по 20 сентября</li>
+                <li>Факультативы ФКН: на весенние записывают до 1 февраля, на осенние с 14 по 20 сентября</li>
                 <li>Ты записан, только когда курс появился в LMS и в индивидуальном плане</li>
                 <li>Оценка за факультатив идёт в рейтинг, неуд даёт академический долг</li>
                 <li>Майноры ФКН: биоинформатика, интеллектуальный анализ данных, нейросетевые технологии, UX-дизайн</li>
               </ul>
               <div class="guide-links">
-                <a class="guide-link" href="https://cs.hse.ru/electives" target="_blank" rel="noopener noreferrer">Факультативы<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
-                <a class="guide-link" href="https://electives.hse.ru/" target="_blank" rel="noopener noreferrer">Майноры и курсы по выбору<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
+                <a class="guide-link" href="https://cs.hse.ru/electives" target="_blank" rel="noopener noreferrer">Факультативы{{ icon('external') }}</a>
+                <a class="guide-link" href="https://electives.hse.ru/" target="_blank" rel="noopener noreferrer">Майноры и курсы по выбору{{ icon('external') }}</a>
               </div>
             </article>
             <article class="guide-card">
@@ -333,19 +595,19 @@
                 <li>«Лучший учебный ассистент», «Молодой предприниматель», для участников мобильности</li>
               </ul>
               <div class="guide-links">
-                <a class="guide-link" href="https://cs.hse.ru/stipend" target="_blank" rel="noopener noreferrer">Стипендии ФКН<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
-                <a class="guide-link" href="https://www.hse.ru/scholarships/" target="_blank" rel="noopener noreferrer">Стипендии ВШЭ<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
+                <a class="guide-link" href="https://cs.hse.ru/stipend" target="_blank" rel="noopener noreferrer">Стипендии ФКН{{ icon('external') }}</a>
+                <a class="guide-link" href="https://www.hse.ru/scholarships/" target="_blank" rel="noopener noreferrer">Стипендии ВШЭ{{ icon('external') }}</a>
               </div>
             </article>
             <article class="guide-card">
               <h2 class="guide-title">Проекты и практика</h2>
               <ul class="soon-points">
-                <li>Темы курсовых проектов для 2–3 курса: приём закрылся 1 октября</li>
+                <li>Темы курсовых проектов для 2–3 курса собирают до 1 октября</li>
                 <li>«Стартап как диплом»: финальные питчи в июне</li>
                 <li>Летняя школа технологического предпринимательства в июле</li>
               </ul>
               <div class="guide-links">
-                <a class="guide-link" href="https://cs.hse.ru/cppr/" target="_blank" rel="noopener noreferrer">Центр практики и проектов ФКН<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
+                <a class="guide-link" href="https://cs.hse.ru/cppr/" target="_blank" rel="noopener noreferrer">Центр практики и проектов ФКН{{ icon('external') }}</a>
               </div>
             </article>
             <article class="guide-card">
@@ -356,10 +618,10 @@
                 <li>Библиотека и карьерный центр ВШЭ</li>
               </ul>
               <div class="guide-links">
-                <a class="guide-link" href="https://cs.hse.ru/initiative/assistants" target="_blank" rel="noopener noreferrer">Ассистенты<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
-                <a class="guide-link" href="https://cs.hse.ru/studsovet/" target="_blank" rel="noopener noreferrer">Студсовет<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
-                <a class="guide-link" href="https://cs.hse.ru/hack-club/" target="_blank" rel="noopener noreferrer">Хакатон-клуб<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
-                <a class="guide-link" href="https://career.hse.ru/" target="_blank" rel="noopener noreferrer">Карьерный центр<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
+                <a class="guide-link" href="https://cs.hse.ru/initiative/assistants" target="_blank" rel="noopener noreferrer">Ассистенты{{ icon('external') }}</a>
+                <a class="guide-link" href="https://cs.hse.ru/studsovet/" target="_blank" rel="noopener noreferrer">Студсовет{{ icon('external') }}</a>
+                <a class="guide-link" href="https://cs.hse.ru/hack-club/" target="_blank" rel="noopener noreferrer">Хакатон-клуб{{ icon('external') }}</a>
+                <a class="guide-link" href="https://career.hse.ru/" target="_blank" rel="noopener noreferrer">Карьерный центр{{ icon('external') }}</a>
               </div>
             </article>
             <article class="guide-card">
@@ -371,63 +633,134 @@
                 <li>Справки через электронный сервис «Студент» в ЕЛК</li>
               </ul>
               <div class="guide-links">
-                <a class="guide-link" href="https://www.hse.ru/studyspravka/grafik" target="_blank" rel="noopener noreferrer">Академический календарь<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
-                <a class="guide-link" href="https://www.hse.ru/studyspravka/medcert" target="_blank" rel="noopener noreferrer">Пропуск экзамена<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
-                <a class="guide-link" href="https://lk.hse.ru/student-services?section=documents&subsection=certificates" target="_blank" rel="noopener noreferrer">Справки в ЕЛК<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
-                <a class="guide-link" href="https://www.hse.ru/studyspravka/" target="_blank" rel="noopener noreferrer">Весь справочник<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#external"></use></svg></a>
+                <a class="guide-link" href="https://www.hse.ru/studyspravka/grafik" target="_blank" rel="noopener noreferrer">Академический календарь{{ icon('external') }}</a>
+                <a class="guide-link" href="https://www.hse.ru/studyspravka/medcert" target="_blank" rel="noopener noreferrer">Пропуск экзамена{{ icon('external') }}</a>
+                <a class="guide-link" href="https://lk.hse.ru/student-services?section=documents&subsection=certificates" target="_blank" rel="noopener noreferrer">Справки в ЕЛК{{ icon('external') }}</a>
+                <a class="guide-link" href="https://www.hse.ru/studyspravka/" target="_blank" rel="noopener noreferrer">Весь справочник{{ icon('external') }}</a>
               </div>
             </article>
           </div>
         </section>
 
-        <section class="view" id="view-grades" data-view="grades" tabindex="-1" aria-labelledby="grades-title" hidden>
-          <div class="view-heading">
-            <h1 class="view-title" id="grades-title">Оценки</h1>
-          </div>
-          <div class="soon">
-            <div class="soon-copy">
-              <span class="badge-soon">Скоро</span>
-              <h2 class="soon-heading">Оценки появятся, когда агент подключит SmartLMS и ЕЛК</h2>
-              <ul class="soon-points">
-                <li>Накопленная оценка по каждому курсу</li>
-                <li>Элементы контроля с весами из формулы курса</li>
-                <li>Прогноз итоговой оценки: сколько нужно набрать на экзамене</li>
-              </ul>
-              <a class="button button-ghost" href="#sources">Проверить источники</a>
-            </div>
-            <svg class="soon-pattern" viewBox="0 0 280 280" aria-hidden="true">
-              <polygon style="--i: 0" points="20,280 110,40 150,40 60,280" fill="#163a8a"/>
-              <polygon style="--i: 1" points="80,280 170,40 190,40 100,280" fill="#0050cf"/>
-              <polygon style="--i: 2" points="120,280 210,40 250,40 160,280" fill="#ece8f8"/>
-              <polygon style="--i: 3" points="175,280 265,40 280,40 280,60 195,280" fill="#9985c5"/>
-              <polygon style="--i: 4" points="215,280 280,110 280,280" fill="#b3a5dc"/>
-            </svg>
-          </div>
-        </section>
-
         <section class="view" id="view-account" data-view="account" tabindex="-1" aria-labelledby="account-title" hidden>
           <div class="view-heading">
-            <h1 class="view-title" id="account-title">Аккаунт</h1>
+            <h1 class="view-title" id="account-title">Профиль</h1>
           </div>
           <div class="panel account-panel">
             <dl class="account-facts">
-              <div><dt>ФИО</dt><dd id="account-view-name"></dd></div>
+              <div><dt>Имя</dt><dd id="account-view-name"></dd></div>
               <div><dt>Программа</dt><dd id="account-view-program"></dd></div>
               <div><dt>Курс</dt><dd id="account-view-year"></dd></div>
               <div><dt>Группа</dt><dd id="account-view-group"></dd></div>
               <div><dt>Подгруппа</dt><dd id="account-view-sub"></dd></div>
               <div><dt>Дисциплины</dt><dd id="account-view-subjects"></dd></div>
             </dl>
-            <p class="settings-hint">Имя и выбор источника хранятся в этом браузере. Для настоящих заданий выбери DSBA Online в профиле.</p>
-            <button class="button button-primary" id="edit-profile-button" type="button">Изменить профиль</button>
-            <button class="button button-ghost" id="logout-button" type="button">Выйти</button>
+            <p class="settings-hint">Имя и отметки хранятся в этом браузере. Серверу ВАСЯ передаёт только программу, курс, группу и дисциплины.</p>
+            <div class="choice-row">
+              <button class="button button-primary" id="edit-profile-button" type="button">Изменить профиль</button>
+              <button class="button button-ghost" id="logout-button" type="button">Выйти</button>
+            </div>
           </div>
         </section>
       </div>
     </main>
+
+    <nav class="tabbar" aria-label="Быстрое меню">
+      <a href="#today" data-nav="today">{{ icon('today') }}Сегодня</a>
+      <a href="#tasks" data-nav="tasks">{{ icon('tasks') }}Задания</a>
+      <a href="#timetable" data-nav="timetable">{{ icon('calendar') }}Расписание</a>
+      <a href="#grades" data-nav="grades">{{ icon('grades') }}Оценки</a>
+      <button type="button" id="more-button" aria-haspopup="dialog">{{ icon('more') }}Ещё</button>
+    </nav>
   </div>
 
-  <dialog class="signup" id="signup" aria-labelledby="signup-title">
+  <dialog class="sheet more-sheet" id="more-sheet" aria-label="Остальные разделы">
+    <nav class="more-grid" aria-label="Остальные разделы">
+      <a href="#materials" data-nav="materials">{{ icon('doc') }}Материалы</a>
+      <a href="#recommendations" data-nav="recommendations">{{ icon('compass') }}Активности</a>
+      <a href="#fkn" data-nav="fkn">{{ icon('campus') }}ФКН</a>
+      <a href="#sources" data-nav="sources">{{ icon('sources') }}Источники</a>
+      <a href="#settings" data-nav="settings">{{ icon('settings') }}Настройки</a>
+      <a href="#account" data-nav="account">{{ icon('account') }}Профиль</a>
+      <a href="#telegram" data-nav="telegram" data-owner-only hidden>{{ icon('chat') }}Telegram</a>
+      <a href="#summary" data-nav="summary" data-summary-only hidden>{{ icon('spark') }}Сводка</a>
+    </nav>
+    <form method="dialog"><button class="button button-ghost" type="submit">Закрыть</button></form>
+  </dialog>
+
+  <dialog class="sheet search-dialog" id="search-dialog" aria-label="Поиск">
+    <label class="search search-field">
+      <span class="visually-hidden">Что найти</span>
+      {{ icon('search') }}
+      <input class="input" id="search-input" type="text" role="combobox" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list" autocomplete="off" spellcheck="false" enterkeyhint="go" placeholder="Задание, лекция или раздел">
+    </label>
+    <ul class="search-results" id="search-results" role="listbox" aria-label="Результаты"></ul>
+    <p class="search-empty settings-hint" id="search-empty" hidden>Ничего не нашлось. Попробуй слово короче.</p>
+  </dialog>
+
+  <dialog class="sheet" id="task-dialog" aria-labelledby="task-dialog-title">
+    <form class="sheet-form" id="task-form" novalidate>
+      <h2 class="sheet-title" id="task-dialog-title">Новое задание</h2>
+      <label class="field">Что сделать
+        <input class="input" name="title" type="text" maxlength="300" autocomplete="off">
+      </label>
+      <label class="field">Курс
+        <input class="input" name="course" type="text" maxlength="120" list="own-courses" autocomplete="off" placeholder="Можно не указывать">
+        <datalist id="own-courses"></datalist>
+      </label>
+      <div class="sheet-row">
+        <label class="field">Срок<input class="input" name="date" type="date"></label>
+        <label class="field">Время<input class="input" name="time" type="time"></label>
+        <label class="field">Займёт, минут<input class="input" name="minutes" type="number" min="5" max="6000" step="5" inputmode="numeric" placeholder="60"></label>
+      </div>
+      <label class="switch"><input type="checkbox" name="exam"><span>Это контрольная или экзамен</span></label>
+      <label class="field">Заметка
+        <textarea class="input" name="note" rows="2" maxlength="2000"></textarea>
+      </label>
+      <label class="field">Ссылка
+        <input class="input" name="url" type="url" maxlength="2000" placeholder="https://" autocomplete="off">
+      </label>
+      <p class="signup-error" id="task-error" role="alert" hidden></p>
+      <div class="sheet-actions">
+        <button class="button button-ghost" id="task-cancel" type="button">Отмена</button>
+        <button class="button button-primary" id="task-submit" type="submit">Добавить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="sheet" id="course-dialog" aria-labelledby="course-dialog-title">
+    <form class="sheet-form" id="course-form" novalidate>
+      <h2 class="sheet-title" id="course-dialog-title">Новый курс</h2>
+      <label class="field">Курс
+        <input class="input" name="name" type="text" maxlength="120" autocomplete="off">
+      </label>
+      <label class="field">Формула оценки
+        <textarea class="input" name="formula" rows="3" maxlength="1000" placeholder="0.3 * ДЗ + 0.3 * Коллоквиум + 0.4 * Экзамен"></textarea>
+      </label>
+      <p class="settings-hint">Вставь её из программы курса. Проценты тоже подойдут: 30% ДЗ + 70% экзамен.</p>
+      <p class="signup-error" id="course-error" role="alert" hidden></p>
+      <div class="sheet-actions">
+        <button class="button button-quiet" id="course-delete" type="button" hidden>Удалить курс</button>
+        <button class="button button-ghost" id="course-cancel" type="button">Отмена</button>
+        <button class="button button-primary" type="submit">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="sheet" id="logout-dialog" aria-labelledby="logout-title">
+    <form class="sheet-form" method="dialog">
+      <h2 class="sheet-title" id="logout-title">Выйти и удалить данные?</h2>
+      <p>Свои задания, пары, оценки и отметки хранятся только в этом браузере. После выхода их не вернуть, если нет копии.</p>
+      <p id="logout-owner" hidden>Личные источники (SmartLMS, Classroom, Telegram) тоже закроются: открыть их снова поможет ключ владельца.</p>
+      <div class="sheet-actions">
+        <button class="button button-quiet" id="logout-backup" type="button">Сохранить копию</button>
+        <button class="button button-ghost" value="cancel">Остаться</button>
+        <button class="button button-danger" value="logout">Выйти</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="sheet signup" id="signup" aria-labelledby="signup-title">
     <form class="signup-form" id="signup-form" method="dialog" novalidate>
       <svg class="signup-pattern" viewBox="0 0 220 120" aria-hidden="true">
         <polygon points="20,120 66,0 96,0 50,120" fill="#1d4aa8"/>
@@ -436,51 +769,44 @@
         <polygon points="160,120 206,0 220,0 220,10 178,120" fill="#9985c5"/>
       </svg>
       <span class="eyebrow">Вааась, давай знакомиться</span>
-      <h2 class="signup-title" id="signup-title">Вход в учебного агента</h2>
-      <p class="settings-hint">Начни с примера или выбери свою группу DSBA Online.</p>
-      <fieldset class="signup-fields" id="signup-fields">
-        <label class="field signup-wide">ФИО
-          <input class="input" name="name" id="signup-name" type="text" autocomplete="name" placeholder="Иванов Иван Иванович" required minlength="5" maxlength="200">
-        </label>
-        <label class="field signup-wide">Источник данных
-          <select class="input" name="data_source" id="signup-data-source">
-            <option value="fake">Фейк-данные — посмотреть возможности</option>
-            <option value="live">DSBA Online — моя учебная группа</option>
-          </select>
-        </label>
-        <fieldset class="signup-fields signup-wide" id="signup-dsba-fields" hidden disabled>
+      <h2 class="signup-title" id="signup-title" tabindex="-1">Из какой ты группы?</h2>
+      <p class="settings-hint" id="signup-message" role="status"></p>
+      <fieldset class="signup-fields" id="signup-dsba-fields" disabled>
         <label class="field signup-wide">Программа
-          <select class="input" name="program" id="signup-program" required aria-label="Программа"></select>
+          <select class="select" name="program" id="signup-program"></select>
         </label>
         <label class="field">Курс
-          <select class="input" name="year" id="signup-year" required aria-label="Курс"></select>
+          <select class="select" name="year" id="signup-year"></select>
         </label>
         <label class="field">Группа
-          <select class="input" name="group" id="signup-group" aria-label="Группа"></select>
+          <select class="select" name="group" id="signup-group"></select>
         </label>
-        <label class="field signup-wide">Подгруппа
-          <select class="input" name="sub" id="signup-sub" aria-label="Подгруппа"></select>
+        <label class="field signup-wide" hidden>Подгруппа
+          <select class="select" name="sub" id="signup-sub"></select>
         </label>
-        <p class="settings-hint signup-wide">Без подгруппы доступны материалы всех подгрупп.</p>
         <details class="signup-wide" id="signup-subject-options" hidden>
-          <summary>Выбрать дисциплины (необязательно)</summary>
-          <p class="settings-hint">Если ничего не выбрано, используются предметы группы.</p>
+          <summary>Выбрать только свои дисциплины</summary>
+          <p class="settings-hint">Без выбора ВАСЯ возьмёт все курсы твоего года.</p>
           <div class="signup-subjects" id="signup-subjects"></div>
         </details>
-        </fieldset>
       </fieldset>
-      <p class="settings-hint" id="signup-message" role="status" aria-live="polite"></p>
+      <label class="field">Как тебя зовут
+        <input class="input" name="name" id="signup-name" type="text" autocomplete="given-name" maxlength="80" placeholder="Можно не отвечать">
+      </label>
       <p class="signup-error" id="signup-error" role="alert" hidden></p>
-      <button class="button button-ghost" id="signup-retry" type="button" hidden>Повторить загрузку списка</button>
+      <button class="button button-ghost" id="signup-retry" type="button" hidden>Загрузить список ещё раз</button>
       <div class="signup-actions">
         <button class="button button-ghost" id="signup-cancel" type="button" hidden>Отмена</button>
-        <button class="button button-primary signup-submit" id="signup-submit" type="submit">Войти</button>
+        <button class="button button-primary signup-submit" id="signup-submit" type="submit">Показать мои задания</button>
       </div>
-      <p class="settings-hint">Имя остаётся в браузере. Для DSBA передаются только параметры учебной группы.</p>
+      <div class="signup-other">
+        {% if fake_enabled %}<button class="link-button" id="signup-demo" type="button">Посмотреть на примере</button>{% endif %}
+        <button class="link-button" id="signup-own" type="button">Моей программы нет в списке</button>
+      </div>
     </form>
   </dialog>
 
-  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
   <noscript><p class="mode-notice">Включи JavaScript, чтобы увидеть задания.</p></noscript>
 </body>
 </html>

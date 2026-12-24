@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text, update
 
+from app import clock
 from app.config import Settings
 from app.connectors.dsba import DsbaSelection
 from app.db.models import DocumentVersion, IngestionRun, SourceDocument
@@ -40,7 +41,11 @@ def dsba_database_url():
     return value
 
 
-def test_frontend_selection_versions_outage_deletions_and_worker(dsba_database_url, upstreams):
+def test_frontend_selection_versions_outage_deletions_and_worker(
+    dsba_database_url, upstreams, freeze_clock
+):
+    # Сроки в ответах-образцах — октябрь и ноябрь 2026: позже их уберут как просроченные.
+    freeze_clock(datetime(2026, 10, 25, 12, tzinfo=UTC))
     settings = Settings(
         _env_file=None,
         database_url=dsba_database_url,
@@ -181,7 +186,7 @@ def test_frontend_selection_versions_outage_deletions_and_worker(dsba_database_u
                     .where(
                         IngestionRun.source_id == first.source_id,
                     )
-                    .values(started_at=datetime.now(UTC) - timedelta(hours=2))
+                    .values(started_at=clock.now(UTC) - timedelta(hours=2))
                 )
             assert (await analyze_pending(database, settings, 10))["pending_before"] == 0
             return await refresh_dsba_profiles(database, settings)

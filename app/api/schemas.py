@@ -39,6 +39,10 @@ class Task(BaseModel):
     id: str
     title: str
     course: str
+    kind: Literal["assignment", "exam", "study"] = Field(
+        default="assignment",
+        description="exam — контрольная, коллоквиум или экзамен; study — совет без срока.",
+    )
     status: Literal["todo", "done"] = "todo"
     priority: Literal["high", "medium", "low"]
     due_at: AwareDatetime | None = Field(
@@ -53,6 +57,12 @@ class Task(BaseModel):
     due_requires_confirmation: bool = False
     deadline_changed: str | None = None
     previous_due_at: AwareDatetime | None = None
+    previous_due_date: date | None = None
+    watcher_item_id: str | None = None
+    watcher_action: Literal["add_task", "update_deadline", "cancel_task"] | None = None
+    possibly_cancelled: bool = Field(
+        default=False, description="В чате написали об отмене; источник курса её не подтвердил."
+    )
 
     @model_validator(mode="after")
     def one_deadline_representation(self) -> "Task":
@@ -73,6 +83,10 @@ class DayPlan(BaseModel):
     available_minutes: int = Field(ge=0)
     blocks: list[PlanBlock] = Field(default_factory=list)
     unscheduled_task_ids: list[str] = Field(default_factory=list)
+    at_risk_task_ids: list[str] = Field(
+        default_factory=list,
+        description="Сдать нужно сегодня, но до срока всё задание в свободное время не помещается.",
+    )
     note: str
 
 
@@ -81,6 +95,10 @@ class DashboardMeta(BaseModel):
     generated_at: AwareDatetime
     timezone: str
     notice: str
+    owner: bool = Field(
+        default=False,
+        description="Ответ собран для владельца сервера: в нём могут быть личные источники.",
+    )
 
 
 class Material(BaseModel):
@@ -90,6 +108,19 @@ class Material(BaseModel):
     source_id: str
     url: str
     fetched_at: AwareDatetime
+
+
+class GradeFormula(BaseModel):
+    formula: str
+    quote: str = Field(description="Строка страницы курса, из которой взята формула.")
+    heading: str = ""
+
+
+class CourseGrading(BaseModel):
+    course: str
+    url: str
+    fetched_at: AwareDatetime
+    formulas: list[GradeFormula]
 
 
 class Dashboard(BaseModel):

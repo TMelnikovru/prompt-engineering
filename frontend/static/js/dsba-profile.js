@@ -1,13 +1,21 @@
+// Правила учебного профиля. Чистые функции: их проверяет tests/test_onboarding.py.
 export const PROFILE_KEY = "hse-agent:profile";
 export const SELECTION_KEY = "hse-dsba-selection";
+// Учебный пример показываем, только если его включил сервер.
+export const FAKE_ENABLED = globalThis.document?.body?.dataset.fakeEnabled === "true";
 
 export function normalizeName(value) {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
 }
 
+/** «Иванова Анна Петровна» → «ИА», «Аня» → «А». */
+export function initials(name) {
+  return normalizeName(name).split(" ").filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
+}
+
 export function validSavedSelection(value) {
   const s = value?.selection;
-  return !!(value && /^dsba:[a-f0-9]{32}$/.test(value.source_id) && s
+  return !!(value && /^(wiki|dsba):[a-f0-9]{32}$/.test(value.source_id) && s
     && typeof s.program === "string" && /^[a-z0-9-]+$/.test(s.program)
     && Number.isInteger(s.year) && s.year >= 1 && s.year <= 6
     && typeof s.group === "string" && typeof s.sub === "string"
@@ -20,14 +28,17 @@ export function savedSelection(profile, legacy) {
   return validSavedSelection(value) ? value : null;
 }
 
-export function completeProfile(profile, choice) {
-  return normalizeName(profile?.name).split(" ").filter(Boolean).length >= 2
-    && (profile?.data_source === "fake" || validSavedSelection(choice));
+/** Профиль готов: выбрана группа, открыт пример или студент ведёт задания сам. Имя не обязательно. */
+export function completeProfile(profile, choice, fakeEnabled = FAKE_ENABLED) {
+  if (profile?.data_source === "own") return true;
+  return (fakeEnabled && profile?.data_source === "fake") || validSavedSelection(choice);
 }
 
-export function selectedDataSource(profile, choice) {
-  if (["fake", "live"].includes(profile?.data_source)) return profile.data_source;
-  return validSavedSelection(choice) ? "live" : "fake";
+export function selectedDataSource(profile, choice, fakeEnabled = FAKE_ENABLED) {
+  if (["live", "own"].includes(profile?.data_source) || (fakeEnabled && profile?.data_source === "fake")) {
+    return profile.data_source;
+  }
+  return validSavedSelection(choice) || !fakeEnabled ? "live" : "fake";
 }
 
 export function selectionFromCatalog(catalog, value) {

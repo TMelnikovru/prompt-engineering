@@ -1,316 +1,276 @@
-import { fetchDsbaCatalog, syncDsba } from "./api.js";
+// Учебный профиль: группа с Вики ФКН, учебный пример или только свои задания.
+import { $, $$, STORE, options, toast } from "./core.js";
+import { fetchWikiCatalog, syncWikiProfile } from "./api.js";
 import {
-  PROFILE_KEY, SELECTION_KEY, normalizeName, savedSelection, completeProfile, selectionFromCatalog,
-  selectedDataSource,
+  FAKE_ENABLED, PROFILE_KEY, SELECTION_KEY, completeProfile, initials, normalizeName, savedSelection,
+  selectedDataSource, selectionFromCatalog,
 } from "./dsba-profile.js";
+
+const RETRY = 60000;
+const KEEP_ON_LOGOUT = new Set(["theme", "sidebar"].map((key) => STORE + key));
 
 function read(key) {
   try { return JSON.parse(localStorage.getItem(key) || "null"); } catch { return null; }
 }
 
-export function savedDsbaSelection() {
-  return savedSelection(read(PROFILE_KEY), read(SELECTION_KEY));
+function write(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* профиль живёт в этой вкладке */ }
 }
 
-export function savedDataSource() {
-  return selectedDataSource(read(PROFILE_KEY), savedDsbaSelection());
-}
-
-function options(select, values, placeholder) {
-  const first = document.createElement("option");
-  first.value = "";
-  first.textContent = placeholder;
-  select.replaceChildren(first, ...values.map(([value, label]) => {
-    const option = document.createElement("option");
-    option.value = String(value);
-    option.textContent = label;
-    return option;
-  }));
-}
-
-export function setupDsba(onConnected) {
-  const dialog = document.querySelector("#signup");
-  const form = document.querySelector("#signup-form");
-  const fields = document.querySelector("#signup-fields");
-  const dsbaFields = document.querySelector("#signup-dsba-fields");
-  const error = document.querySelector("#signup-error");
-  const message = document.querySelector("#signup-message");
-  const retry = document.querySelector("#signup-retry");
-  const submit = document.querySelector("#signup-submit");
-  const cancel = document.querySelector("#signup-cancel");
-  const subjectsList = document.querySelector("#signup-subjects");
-  const dataSource = form.elements.data_source;
-  const program = form.elements.program;
-  const year = form.elements.year;
-  const group = form.elements.group;
-  const sub = form.elements.sub;
-  let profile = read(PROFILE_KEY);
-  let saved = savedDsbaSelection();
-  let catalog = null;
-  let loadingCatalog = null;
-  let submitting = false;
-  let revision = 0;
-  let resumed = false;
-  let resumeRunning = false;
-  let resumeTimer = null;
-
-  function validResult(result) {
-    return /^dsba:[a-f0-9]{32}$/.test(result.source_id)
-      && ["success", "partial", "failed"].includes(result.status);
-  }
-
-  function persistProfile() {
-    try {
-      localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
-      localStorage.setItem(SELECTION_KEY, JSON.stringify(saved));
-    } catch { /* The in-memory profile still works for this tab. */ }
-  }
-
-  function showError(text) {
-    error.textContent = text;
-    error.hidden = false;
-  }
-
-  function clearPersonalData() {
-    for (const key of ["done", "overrides", "deadlines", "changes", "settings"]) {
-      try { localStorage.removeItem("hse-agent:" + key); } catch { /* Current tab still works. */ }
+/** Чистит всё личное, кроме темы и ширины меню. */
+export function clearBrowserData() {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key === SELECTION_KEY || (key.startsWith(STORE) && !KEEP_ON_LOGOUT.has(key))) localStorage.removeItem(key);
     }
+  } catch { /* приватный режим */ }
+}
+
+export function setupProfile({ onChange, onLogout }) {
+  const dialog = $("#signup");
+  const form = $("#signup-form");
+  const fields = $("#signup-dsba-fields");
+  const error = $("#signup-error");
+  const message = $("#signup-message");
+  const submit = $("#signup-submit");
+  const cancel = $("#signup-cancel");
+  const { program, year, group, sub } = form.elements;
+  let profile = read(PROFILE_KEY);
+  let saved = savedSelection(profile, read(SELECTION_KEY));
+  let catalog = null;
+  let loading = null;
+  let busy = false;
+  let revision = 0; // Смена профиля отменяет ответы, начатые для прежнего.
+  let timer = null;
+
+  const current = () => ({
+    dataSource: selectedDataSource(profile, saved),
+    sourceId: selectedDataSource(profile, saved) === "live" ? saved?.source_id || null : null,
+    program: selectedDataSource(profile, saved) === "live" ? saved?.selection.program || "" : "",
+    complete: completeProfile(profile, saved),
+  });
+
+  const showError = (text) => { error.textContent = text; error.hidden = !text; };
+
+  function store(next, selection = saved) {
+    profile = next;
+    saved = selection;
+    write(PROFILE_KEY, profile);
+    write(SELECTION_KEY, saved);
+    renderProfile();
   }
 
   function renderProfile() {
     const name = normalizeName(profile?.name);
-    const fake = selectedDataSource(profile, saved) === "fake";
-    const s = saved?.selection;
-    document.querySelector("#account-name").textContent = name
-      ? name.split(" ").slice(0, 2).join(" ") : "Аккаунт";
-    document.querySelector("#account-group").textContent = fake ? "Фейк-данные" : s
-      ? (s.group ? "группа " + s.group : s.year + " курс") : "вход и данные";
-    document.querySelector("#account-view-name").textContent = name || "—";
-    document.querySelector("#account-view-group").textContent = fake ? "Демонстрационная" : s ? s.group || "Общие материалы курса" : "—";
-    document.querySelector("#account-view-program").textContent = fake ? "Фейк-данные" : profile?.program_name || s?.program.toUpperCase() || "—";
-    document.querySelector("#account-view-year").textContent = fake ? "—" : s ? s.year + " курс" : "—";
-    document.querySelector("#account-view-sub").textContent = fake ? "—" : s?.sub || "Все доступные";
+    const { dataSource, complete } = current();
+    const choice = dataSource === "live" ? saved?.selection : null;
+    const group_ = !complete ? "выбери группу" : dataSource === "fake" ? "учебный пример"
+      : dataSource === "own" ? "свои задания" : choice.group ? "группа " + choice.group : choice.year + " курс";
+    $("#account-name").textContent = name ? name.split(" ").slice(0, 2).join(" ") : "Профиль";
+    $("#account-group").textContent = group_;
+    $("#account-avatar").textContent = initials(name) || "В";
+    const set = (id, value) => {
+      const cell = $(id);
+      cell.textContent = value || "";
+      cell.closest("div").hidden = !value;
+    };
     const names = Array.isArray(profile?.subject_names) ? profile.subject_names : [];
-    document.querySelector("#account-view-subjects").textContent = fake
-      ? "Статистика, алгоритмы, программный проект, машинное обучение"
-      : names.join(", ")
-      || (s?.subjects?.length ? "Выбрано дисциплин: " + s.subjects.length : "Предметы группы");
-    const avatar = document.querySelector("#account-avatar");
-    avatar.textContent = name ? name.split(" ").slice(0, 2).map((part) => part[0]).join("").toUpperCase() : "?";
+    set("#account-view-name", name);
+    set("#account-view-program", dataSource === "fake" ? "Учебный пример" : dataSource === "own"
+      ? "Только свои задания" : profile?.program_name || choice?.program.toUpperCase());
+    set("#account-view-year", choice && choice.year + " курс");
+    set("#account-view-group", choice && (choice.group || "Общие материалы курса"));
+    set("#account-view-sub", choice?.sub);
+    set("#account-view-subjects", choice && (names.join(", ")
+      || (choice.subjects?.length ? "Выбрано: " + choice.subjects.length : "Все курсы твоего года")));
   }
 
-  function selectedYear() {
-    return catalog?.programs.find((p) => p.id === program.value)?.years.find((y) => y.year === Number(year.value));
-  }
+  /* ---------- Каталог групп ---------- */
+  const selectedYear = () => catalog?.programs.find((item) => item.id === program.value)
+    ?.years.find((item) => item.year === Number(year.value));
 
-  function fillGroup(selection = null) {
-    const y = selectedYear();
-    options(group, (y?.groups || []).map((value) => [value, value]),
-      y?.groups.length ? "Выбери группу" : "Общие материалы курса");
-    group.disabled = !y?.groups.length;
-    group.required = !!y?.groups.length;
-    group.value = selection?.group || "";
-    options(sub, (y?.subgroups || []).map((value) => [value, value]), "Все доступные");
-    sub.disabled = !y?.subgroups.length;
-    sub.value = selection?.sub || "";
-    subjectsList.replaceChildren(...(y?.subjects || []).map((id) => {
+  function fillGroup(choice = null) {
+    const item = selectedYear();
+    options(group, (item?.groups || []).map((value) => [value, value]),
+      !item || item.groups.length ? "Выбери группу" : "Общая для курса");
+    group.disabled = !item?.groups.length;
+    group.value = item?.groups.includes(choice?.group) ? choice.group : "";
+    options(sub, (item?.subgroups || []).map((value) => [value, value]), "Все подгруппы");
+    sub.value = item?.subgroups.includes(choice?.sub) ? choice.sub : "";
+    sub.closest("label").hidden = !item?.subgroups.length;
+    $("#signup-subjects").replaceChildren(...(item?.subjects || []).map((id) => {
       const label = document.createElement("label");
       const input = document.createElement("input");
-      input.type = "checkbox";
-      input.name = "subjects";
-      input.value = id;
-      input.checked = !!selection?.subjects?.includes(id);
-      label.append(input, document.createTextNode(y.names[id] || id));
+      Object.assign(input, { type: "checkbox", name: "subjects", value: id });
+      input.checked = Boolean(choice?.subjects?.includes(id));
+      label.append(input, item.names[id] || id);
       return label;
     }));
-    document.querySelector("#signup-subject-options").hidden = !y?.subjects.length;
+    $("#signup-subject-options").hidden = !item?.subjects.length;
   }
 
-  function fillYear(selection = null) {
-    const p = catalog?.programs.find((item) => item.id === program.value);
-    options(year, (p?.years || []).map((value) => [value.year, value.label]), "Выберите курс");
-    year.disabled = !p;
-    year.value = selection?.year || "";
-    fillGroup(selection);
+  function fillYear(choice = null) {
+    const item = catalog?.programs.find((entry) => entry.id === program.value);
+    options(year, (item?.years || []).map((value) => [value.year, value.label]), "Выбери курс");
+    year.disabled = !item;
+    year.value = item?.years.some((entry) => entry.year === choice?.year) ? String(choice.year) : "";
+    if (!year.value && item?.years.length === 1) year.value = String(item.years[0].year);
+    fillGroup(choice);
   }
 
-  function renderSourceForm() {
-    const fake = dataSource.value === "fake";
-    fields.disabled = submitting;
-    dsbaFields.hidden = fake;
-    dsbaFields.disabled = fake || !catalog || submitting;
-    submit.disabled = submitting || (!fake && !catalog);
-    retry.hidden = fake || !!catalog || !!loadingCatalog;
-    message.textContent = fake
-      ? "Покажем вымышленные задания, дедлайны, материалы и план на сегодня."
-      : catalog ? "После входа задания и материалы DSBA загрузятся автоматически."
-        : loadingCatalog ? "Загружаем программы и группы DSBA…"
-          : "Нужно загрузить список программ DSBA. Повторите попытку.";
+  function renderForm() {
+    fields.disabled = busy || !catalog;
+    submit.disabled = busy || !catalog;
+    cancel.disabled = busy;
+    for (const other of $$(".signup-other button", form)) other.disabled = busy;
+    $("#signup-retry").hidden = Boolean(catalog || loading);
+    message.textContent = busy ? "Читаем страницы твоих курсов. Первый раз это занимает до минуты."
+      : catalog ? "ВАСЯ прочитает страницы твоих курсов на Вики ФКН и соберёт сроки."
+        : loading ? "Загружаем список программ с Вики ФКН…" : "";
   }
 
   async function loadCatalog() {
-    if (loadingCatalog) return loadingCatalog;
-    loadingCatalog = (async () => {
-      dsbaFields.disabled = true;
-      submit.disabled = true;
-      retry.hidden = true;
-      message.textContent = "Загружаем программы и группы DSBA…";
-      try {
-        catalog = catalog || await fetchDsbaCatalog();
-        options(program, catalog.programs.map((p) => [p.id, p.name]), "Выберите программу");
-        program.value = saved?.selection.program || "";
-        fillYear(saved?.selection);
-        dsbaFields.disabled = false;
-        message.textContent = "После входа задания и материалы загрузятся автоматически.";
-      } catch (e) {
-        catalog = null;
-        showError(e.message);
-        message.textContent = "Не удалось загрузить список программ. Повторите попытку.";
-        retry.hidden = false;
-      }
-    })();
-    try { await loadingCatalog; } finally { loadingCatalog = null; renderSourceForm(); }
+    if (catalog) return renderForm();
+    loading ||= fetchWikiCatalog();
+    renderForm();
+    try {
+      catalog = await loading;
+      options(program, catalog.programs.map((item) => [item.id, item.title || item.name]), "Выбери программу");
+      const choice = saved?.selection || null;
+      // Старые профили DSBA переезжают на «Прикладной анализ данных».
+      const id = choice?.program === "dsba" ? "pad" : choice?.program;
+      program.value = catalog.programs.some((item) => item.id === id) ? id : "";
+      fillYear(choice);
+      showError("");
+    } catch (reason) {
+      showError(reason.message);
+    }
+    loading = null;
+    renderForm();
   }
 
-  function open(edit = false) {
-    if (dialog.open || (!edit && completeProfile(profile, saved))) return;
+  function open() {
+    if (dialog.open) return;
     form.elements.name.value = normalizeName(profile?.name);
-    dataSource.value = selectedDataSource(profile, saved);
-    error.hidden = true;
     cancel.hidden = !completeProfile(profile, saved);
+    showError("");
     dialog.showModal();
-    renderSourceForm();
-    if (dataSource.value === "live") loadCatalog();
+    // Фокус на заголовке: поле имени на телефоне сразу открыло бы клавиатуру.
+    $("#signup-title").focus();
+    loadCatalog();
   }
 
+  /* ---------- Обновление профиля в фоне ---------- */
+  const usable = (result) => /^(wiki|dsba):[a-f0-9]{32}$/.test(result.source_id)
+    && ["success", "partial"].includes(result.status);
+
+  /** Проверяет группу после захода: страницы обновляет сервер, вкладка просит только свежий срез. */
   async function resume() {
-    if (resumeRunning || dialog.open || !completeProfile(profile, saved)
-      || selectedDataSource(profile, saved) === "fake") return;
-    resumeRunning = true;
+    clearTimeout(timer);
+    if (dialog.open || current().dataSource !== "live" || !saved) return;
     const token = revision;
     const choice = saved;
     try {
-      const result = await syncDsba(choice.selection);
+      const result = await syncWikiProfile(choice.selection);
+      if (token !== revision || !usable(result)) return;
+      if (result.source_id !== choice.source_id) store({ ...profile, dsba: { ...choice, source_id: result.source_id } }, { ...choice, source_id: result.source_id });
+      onChange({ ...current(), reset: result.source_id !== choice.source_id });
+    } catch (reason) {
       if (token !== revision) return;
-      if (!validResult(result)) throw new Error("Не удалось обновить DSBA.");
-      const changed = choice.source_id !== result.source_id;
-      saved = { ...choice, source_id: result.source_id };
-      profile = { ...profile, dsba: saved };
-      persistProfile();
-      renderProfile();
-      await onConnected(result.source_id, changed, "live");
-    } catch (e) {
-      if (token !== revision) return;
-      if (e.status === 400) {
-        catalog = null;
-        open(true);
-        showError(e.message);
-      } else {
-        clearTimeout(resumeTimer);
-        resumeTimer = setTimeout(resume, 60000);
-      }
-    } finally { resumeRunning = false; }
+      if (reason.status === 400) {
+        // Такой группы в каталоге больше нет: начался новый учебный год.
+        toast("Твоя группа пропала из каталога", "Выбери её заново: список на Вики ФКН обновился.", "error");
+        open();
+      } else timer = setTimeout(resume, RETRY);
+    }
+  }
+
+  function choose(dataSource) {
+    revision += 1;
+    clearTimeout(timer);
+    store({ ...profile, name: normalizeName(form.elements.name.value), data_source: dataSource, dsba: saved });
+    dialog.close();
+    onChange({ ...current(), reset: true });
   }
 
   program.addEventListener("change", () => fillYear());
   year.addEventListener("change", () => fillGroup());
-  dataSource.addEventListener("change", () => {
-    error.hidden = true;
-    renderSourceForm();
-    if (dataSource.value === "live") loadCatalog();
+  $("#signup-retry").addEventListener("click", loadCatalog);
+  $("#signup-demo", form)?.addEventListener("click", () => choose("fake"));
+  $("#signup-own").addEventListener("click", () => {
+    choose("own");
+    toast("Веди задания сам", "Добавляй дела, пары и оценки: план и расчёт баллов работают без группы.");
   });
-  retry.addEventListener("click", () => { error.hidden = true; loadCatalog(); });
-  cancel.addEventListener("click", () => { if (!submitting) dialog.close(); });
+  cancel.addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", (event) => {
-    if (submitting || !completeProfile(profile, saved)) event.preventDefault();
+    if (busy || !completeProfile(profile, saved)) event.preventDefault();
   });
-  document.querySelector("#edit-profile-button").addEventListener("click", () => open(true));
+  $("#edit-profile-button").addEventListener("click", open);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const fake = dataSource.value === "fake";
-    if (submitting || (!fake && !catalog)) return;
-    const name = normalizeName(form.elements.name.value);
-    if (name.split(" ").length < 2) {
-      showError("Напишите фамилию и имя, можно с отчеством.");
-      return;
-    }
-    const selection = fake ? null : selectionFromCatalog(catalog, {
+    if (busy || !catalog) return;
+    const selection = selectionFromCatalog(catalog, {
       program: program.value, year: year.value, group: group.value, sub: sub.value,
-      subjects: [...subjectsList.querySelectorAll("input:checked")].map((input) => input.value),
+      subjects: $$("#signup-subjects input:checked").map((input) => input.value),
     });
-    if (!fake && !selection) {
-      showError("Выберите программу, курс и группу из списка DSBA.");
+    if (!selection) {
+      const missing = !program.value ? ["Выбери программу.", program] : !year.value ? ["Выбери курс.", year] : ["Выбери группу.", group];
+      showError(missing[0]);
+      missing[1].focus();
       return;
     }
-    submitting = true;
+    busy = true;
     revision += 1;
-    clearTimeout(resumeTimer);
-    let accepted = false;
-    error.hidden = true;
-    fields.disabled = true;
-    submit.disabled = true;
-    cancel.disabled = true;
-    form.setAttribute("aria-busy", "true");
-    message.textContent = fake ? "Открываем фейк-данные…" : "Загружаем задания и материалы вашей группы…";
-    submit.textContent = "Загружаем…";
+    clearTimeout(timer);
+    showError("");
+    submit.textContent = "Читаем вики…";
+    renderForm();
     try {
-      const result = fake ? null : await syncDsba(selection);
-      if (!fake && !validResult(result)) throw new Error("Сервер вернул неполный ответ. Попробуйте ещё раз.");
-      const mode = fake ? "fake" : "live";
-      const resetPersonal = selectedDataSource(profile, saved) !== mode
-        || (!fake && saved?.source_id !== result.source_id);
-      const choice = fake ? saved : { source_id: result.source_id, selection };
-      const y = selectedYear();
-      profile = fake ? { ...profile, name, data_source: "fake", dsba: choice } : {
-        name, group: selection.group, dsba: choice, data_source: "live",
-        program_name: catalog.programs.find((p) => p.id === selection.program).name,
-        subject_names: selection.subjects.map((id) => y.names[id] || id),
-      };
-      saved = choice;
-      accepted = true;
-      resumed = true;
-      persistProfile();
-      if (resetPersonal) clearPersonalData();
-      renderProfile();
-      await onConnected(fake ? null : result.source_id, resetPersonal, mode);
+      const result = await syncWikiProfile(selection);
+      if (!usable(result)) throw new Error("Вики ФКН не отдала страницы. Попробуй ещё раз через минуту.");
+      const item = selectedYear();
+      const choice = { source_id: result.source_id, selection };
+      const changed = choice.source_id !== saved?.source_id || current().dataSource !== "live";
+      store({
+        name: normalizeName(form.elements.name.value),
+        data_source: "live",
+        dsba: choice,
+        program_name: catalog.programs.find((entry) => entry.id === selection.program).name,
+        subject_names: selection.subjects.map((id) => item.names[id] || id),
+      }, choice);
       dialog.close();
-    } catch (e) {
-      showError(e.message);
-      if (!accepted && e.status === 400) {
-        catalog = null;
-        retry.hidden = false;
-      }
-      message.textContent = accepted ? "Профиль сохранён. Обновите страницу для загрузки данных."
-        : "Профиль не изменён. Проверьте данные и повторите вход.";
-    } finally {
-      submitting = false;
-      renderSourceForm();
-      cancel.disabled = false;
-      form.removeAttribute("aria-busy");
-      submit.textContent = "Войти";
+      onChange({ ...current(), reset: changed });
+      if (result.status === "partial") toast("Прочитали не все страницы", "Остальные ВАСЯ дочитает сам.");
+    } catch (reason) {
+      showError(reason.message);
+      if (reason.status === 400) catalog = null;
     }
+    busy = false;
+    submit.textContent = "Показать мои задания";
+    renderForm();
   });
 
-  document.querySelector("#logout-button").addEventListener("click", async () => {
+  $("#logout-button").addEventListener("click", () => {
+    $("#logout-dialog").returnValue = "";
+    $("#logout-dialog").showModal();
+  });
+  $("#logout-dialog").addEventListener("close", (event) => {
+    if (event.target.returnValue !== "logout") return;
     revision += 1;
-    resumed = false;
-    clearTimeout(resumeTimer);
-    for (const key of [PROFILE_KEY, SELECTION_KEY]) {
-      try { localStorage.removeItem(key); } catch { /* Reset this tab too. */ }
-    }
+    clearTimeout(timer);
+    clearBrowserData();
     profile = null;
     saved = null;
-    clearPersonalData();
     renderProfile();
-    await onConnected(null, true, "fake");
+    onLogout(current());
     open();
   });
+
   renderProfile();
-  return { openIfNeeded: () => {
-    if (document.body.dataset.demoMode === "true") return;
-    if (completeProfile(profile, saved)) {
-      if (!resumed) { resumed = true; resume(); }
-    } else open();
-  } };
+  return {
+    current,
+    resume,
+    openIfNeeded: () => { if (document.body.dataset.demoMode !== "true" && !current().complete) open(); },
+  };
 }
