@@ -249,8 +249,10 @@ def _note(tasks, candidates, unscheduled, blocks, slots, prefs, zone) -> str:
         note = "Сегодня ни одно задание не помещается в свободное время."
     else:
         note = "План учитывает сроки, твои часы и пары. Длительность и приоритет можно поправить."
-        if unscheduled:
-            note += f" Не поместилось: {len(unscheduled)}."
+        # Советы повторить материал необязательны: их не считаем отставанием.
+        left = sum(1 for task in candidates if task.id in unscheduled and task.kind != "study")
+        if left:
+            note += f" Не поместилось: {left}."
     later = sum(
         1
         for task in tasks

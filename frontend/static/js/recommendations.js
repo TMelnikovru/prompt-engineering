@@ -1,8 +1,12 @@
 // Раздел «Курсы и лекции» и виджет на «Сегодня»: живые рекомендации из Telegram-дайджестов ВШЭ.
 import { fetchRecommendations, refreshRecommendations } from "./api.js";
-import { $, $$, icon, load, node, safeUrl, save } from "./core.js";
+import { $, $$, dateKey, icon, load, node, safeUrl, save } from "./core.js";
 
 const DEFAULT_CHANNELS = ["@fcs_hse", "@fcs_life", "@sci_fcs", "@cshsedpo", "@dsba_hse"];
+/** «Регистрация: до 19 декабря» после 19 декабря превращается в «Регистрация закрыта». */
+const registrationText = (item) => (item.registration_deadline_date && item.registration_deadline_date < dateKey()
+  ? "Регистрация закрыта: была " + item.registration_deadline_text
+  : "Регистрация: " + item.registration_deadline_text);
 const URGENCY_LABELS = {
   today: "Сегодня",
   soon: "Скоро",
@@ -171,7 +175,7 @@ export function createRecommendationsController({ getProgram, onToast, onUpdated
     card.append(meta);
 
     if (item.registration_deadline_text) {
-      const reg = node("p", "rec-reg", "Регистрация: " + item.registration_deadline_text);
+      const reg = node("p", "rec-reg", registrationText(item));
       card.append(reg);
     }
 
@@ -283,7 +287,7 @@ export function createRecommendationsController({ getProgram, onToast, onUpdated
       );
       const title = node("strong", "today-rec-title", item.title);
       const subText = item.registration_deadline_text
-        ? `Регистрация: ${item.registration_deadline_text}`
+        ? registrationText(item)
         : (item.location || item.reasons?.[0] || item.source_title);
       const sub = node("p", "today-rec-reason", subText);
       const links = node("div", "today-rec-links");
@@ -316,11 +320,14 @@ export function createRecommendationsController({ getProgram, onToast, onUpdated
       restoreBtn.textContent = `Показать скрытые (${state.hidden.size})`;
     }
     if (notice) {
+      // Когда всё прочитано, говорить не о чем: сообщение нужно при сбое или в учебном примере.
+      const hasTrouble = state.data && (state.data.source_mode === "empty"
+        || (state.data.channels || []).some((channel) => channel.status !== "ok"));
       notice.textContent = state.error
         ? state.error
         : state.loading && !state.data
           ? "Читаем свежие дайджесты из каналов «ФКН НИУ ВШЭ» и «ФКН внеучебка»…"
-          : state.data?.notice || "";
+          : hasTrouble ? state.data.notice : "";
       notice.hidden = !notice.textContent;
     }
 

@@ -187,7 +187,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 /* ---------- Переходы между разделами ---------- */
 .views { min-width: 0; }
 .view { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
-.view:focus { outline: none; }
+.view:focus, .signup-title:focus { outline: none; }
 .view-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
 .eyebrow { font-size: 14px; font-weight: 600; color: var(--blue-600); }
 .view-title { font-size: clamp(30px, 3.2vw, 40px); font-weight: 900; line-height: 1.08; letter-spacing: -.02em; }
@@ -364,14 +364,14 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 
 .task-list { display: flex; flex-direction: column; gap: 12px; }
 .task { display: flex; align-items: flex-start; background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow); transition: box-shadow .3s var(--ease-out); }
-.task > .check-button { margin: 24px 0 0 14px; }
+.task > .check-button { margin: 35px 0 0 14px; }
 .task > details { flex: 1; min-width: 0; }
 .task:hover { box-shadow: 0 0 0 1px var(--sky-300); }
 .task.is-done .task-title, .plan-item.is-done .plan-title { text-decoration: line-through; color: var(--muted); }
 .task.is-done .date-tile { background: var(--sky-50); color: var(--muted); box-shadow: none; }
 .task details::details-content { block-size: 0; overflow: hidden; transition: block-size .45s var(--ease-out), content-visibility .45s allow-discrete; }
 .task details[open]::details-content { block-size: auto; }
-.task-summary { display: flex; align-items: center; gap: 16px; padding: 16px 20px 16px 10px; cursor: pointer; list-style: none; border-radius: var(--radius-lg); }
+.task-summary { display: flex; align-items: center; gap: 16px; padding: 16px 20px 16px 10px; cursor: pointer; list-style: none; min-height: 96px; border-radius: var(--radius-lg); }
 .task-summary::-webkit-details-marker { display: none; }
 .task-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .task-course { font-size: 13px; font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
@@ -786,6 +786,8 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1
 .rec-channels-form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .rec-interests { display: flex; flex-wrap: wrap; gap: 8px; }
+.rec-channels[open] { display: grid; gap: 12px; }
+.rec-channels > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--blue-600); }
 .rec-chip {
   min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line);
   background: var(--surface); color: var(--ink-2); font-size: 14px; font-weight: 600;
@@ -1156,10 +1158,12 @@ textarea.input { padding-block: 12px; resize: vertical; line-height: 1.4; }
   .source-side { align-items: flex-start; text-align: left; }
   .source-grid { padding: 4px 18px; }
   .panel { padding: 20px 16px; }
+  .rec-interests { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding: 3px 16px; }
+  .rec-interests > * { flex: none; }
   .plan-item { grid-template-columns: 50px 14px minmax(0, 1fr); gap: 8px; }
   .plan-card { padding: 14px; }
-  .task > .check-button { margin-left: 8px; }
-  .task-summary { padding: 14px 14px 14px 4px; gap: 12px; }
+  .task > .check-button { margin: 28px 0 0 8px; }
+  .task-summary { align-items: flex-start; min-height: 0; padding: 14px 14px 14px 4px; gap: 12px; }
   .task-body { padding: 0 14px 16px; }
   .task-summary .date-tile { flex-basis: 54px; height: 54px; }
   .task-source, .task-chevron { display: none; }

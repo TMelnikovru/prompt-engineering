@@ -30,6 +30,7 @@ export function renderHero() {
   $("#hero-eyebrow").textContent = greeting(steps, plan.at_risk_task_ids.length, overdue.length);
   $("#hero-title").textContent = steps
     ? "На сегодня " + counted(steps, "дело", "дела", "дел") + " на " + duration(minutes).replace(/ /g, "\u00a0")
+    : spentToday() ? "Всё важное на сегодня сделано"
     : planned.length ? "Срочного нет, можно повторить материал"
       : tasks.length ? "На сегодня ничего срочного" : "Сроков пока нет, день свободен";
 
@@ -189,7 +190,8 @@ export function renderPlan() {
     }
   }
   $("#plan-note").textContent = plan.note;
-  $("#plan-note").hidden = !plan.note;
+  // Пустой план уже объясняет карточка выше.
+  $("#plan-note").hidden = !plan.note || !plan.blocks.length;
 }
 
 export function renderDeadlines() {

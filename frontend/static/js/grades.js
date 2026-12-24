@@ -1,5 +1,5 @@
 // Раздел «Оценки»: формула курса, свои баллы и ответ на вопрос «сколько нужно на экзамене».
-import { $, button, emptyBlock, keepPlace, load, moment, node, options, outLink, plural, safeUrl, save, toast } from "./core.js";
+import { $, button, courseName, emptyBlock, keepPlace, load, moment, node, options, outLink, plural, safeUrl, save, toast } from "./core.js";
 import { state } from "./store.js";
 import { fetchGrading } from "./api.js";
 import { courseTotals, finalGrade, neededFor, parseFormula, parseScore, parseVariants } from "./grades-math.js";
@@ -208,7 +208,7 @@ export async function loadGrades() {
     try {
       const result = await fetchGrading(state.sourceId);
       if (key !== state.dataSource + ":" + (state.sourceId || "")) return;
-      grading = result;
+      grading = result.map((item) => ({ ...item, course: courseName(item.course) }));
     } catch (error) {
       failed = error.message;
       renderGrades();

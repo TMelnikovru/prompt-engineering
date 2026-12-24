@@ -155,6 +155,8 @@ export function setupProfile({ onChange, onLogout }) {
     cancel.hidden = !completeProfile(profile, saved);
     showError("");
     dialog.showModal();
+    // Фокус на заголовке: поле имени на телефоне сразу открыло бы клавиатуру.
+    $("#signup-title").focus();
     loadCatalog();
   }
 

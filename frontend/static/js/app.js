@@ -1,5 +1,5 @@
 // Точка входа: навигация, загрузка данных и связь разделов между собой.
-import { $, $$, animate, clock, dateKey, emit, forget, load, node, on, plural, moment, emptyBlock, save, setTimezone, toast, weekday, dayMonth } from "./core.js";
+import { $, $$, animate, clock, courseName, dateKey, emit, forget, load, node, on, plural, moment, emptyBlock, save, setTimezone, toast, weekday, dayMonth } from "./core.js";
 import { fetchDashboard, fetchPlan, fetchSummary } from "./api.js";
 import { compose, detectChanges, isDone, isStudy, planRequest, reloadPersonal, spentToday, state } from "./store.js";
 import { renderToday } from "./today.js";
@@ -52,6 +52,7 @@ function applyView() {
 }
 
 const onOpen = {
+  today: () => renderToday(),
   tasks: () => renderTasks(),
   timetable: () => { activities.ensureLoaded(); timetable.render(); },
   grades: () => loadGrades(),
@@ -153,7 +154,8 @@ function accept(raw) {
   const signature = JSON.stringify([raw.tasks, raw.materials, raw.sources, raw.meta.notice, raw.plan.date]);
   const same = signature === shown && state.dashboard;
   shown = signature;
-  state.raw = raw;
+  const named = (item) => ({ ...item, course: courseName(item.course) });
+  state.raw = { ...raw, tasks: raw.tasks.map(named), materials: raw.materials.map(named) };
   if (!same) detectChanges(raw.tasks);
   compose();
   if (state.view === null) showView({ focus: false });

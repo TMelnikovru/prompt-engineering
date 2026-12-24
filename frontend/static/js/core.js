@@ -172,6 +172,9 @@ export function plural(count, one, few, many) {
   return many;
 }
 
+/** «Calculus 1 (modules 1-4)» → «Calculus 1»: модули нужны вики, а не студенту. */
+export const courseName = (name) => name.replace(/\s*\((?:modules?|модул[ьи])\s[^)]*\)\s*$/i, "") || name;
+
 export const counted = (count, one, few, many) => count + " " + plural(count, one, few, many);
 
 export function duration(minutes) {

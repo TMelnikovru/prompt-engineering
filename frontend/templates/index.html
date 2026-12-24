@@ -291,29 +291,23 @@
 
           <section class="panel rec-controls-panel" aria-label="Каналы и интересы">
             <div class="rec-subblock">
-              <div class="panel-heading">
-                <h2 class="rec-subhead">Каналы</h2>
-                <details class="rec-channels-editor">
-                  <summary>Изменить каналы</summary>
-                  <form class="rec-channels-form" id="rec-channels-form">
-                    <label class="field">Публичные каналы Telegram (через запятую)
-                      <input class="input" id="rec-channels-input" type="text" placeholder="@fcs_hse, @fcs_life, @sci_fcs, @cshsedpo, @dsba_hse" autocomplete="off">
-                    </label>
-                    <p class="settings-hint">Подходят открытые каналы: те, что видны в браузере без входа в Telegram.</p>
-                    <div class="rec-channels-form-actions">
-                      <button class="button button-primary rec-btn-sm" type="submit">Применить</button>
-                      <button class="button button-ghost rec-btn-sm" id="rec-channels-reset" type="button">Вернуть каналы ФКН</button>
-                    </div>
-                  </form>
-                </details>
-              </div>
-              <div class="rec-channels-list" id="rec-channels-list"></div>
-            </div>
-
-            <div class="rec-subblock">
               <h2 class="rec-subhead">Что тебе интересно</h2>
               <div class="rec-interests" id="rec-interests" role="group" aria-label="Темы интересов"></div>
             </div>
+            <details class="rec-channels">
+              <summary>Каналы, которые читает ВАСЯ</summary>
+              <div class="rec-channels-list" id="rec-channels-list"></div>
+              <form class="rec-channels-form" id="rec-channels-form">
+                <label class="field">Свой список каналов, через запятую
+                  <input class="input" id="rec-channels-input" type="text" placeholder="@fcs_hse, @fcs_life, @sci_fcs, @cshsedpo, @dsba_hse" autocomplete="off">
+                </label>
+                <p class="settings-hint">Подходят открытые каналы: те, что видны в браузере без входа в Telegram.</p>
+                <div class="rec-channels-form-actions">
+                  <button class="button button-primary rec-btn-sm" type="submit">Применить</button>
+                  <button class="button button-ghost rec-btn-sm" id="rec-channels-reset" type="button">Вернуть каналы ФКН</button>
+                </div>
+              </form>
+            </details>
           </section>
 
           <div class="toolbar rec-toolbar">
@@ -774,7 +768,7 @@
         <polygon points="160,120 206,0 220,0 220,10 178,120" fill="#9985c5"/>
       </svg>
       <span class="eyebrow">Вааась, давай знакомиться</span>
-      <h2 class="signup-title" id="signup-title">Из какой ты группы?</h2>
+      <h2 class="signup-title" id="signup-title" tabindex="-1">Из какой ты группы?</h2>
       <p class="settings-hint" id="signup-message" role="status"></p>
       <fieldset class="signup-fields" id="signup-dsba-fields" disabled>
         <label class="field signup-wide">Программа
