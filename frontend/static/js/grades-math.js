@@ -165,13 +165,18 @@ function parseExpression(tokens) {
   return value;
 }
 
+// Что бывает после «О»: «Одз», «Оэкз». Обычные слова — «Опросы», «Отчёт», «Онлайн» — не трогаем.
+const GRADE_PART = /^(?:\p{L}{1,3}$|дз|кр|ср|экз|кол|сем|лаб|нак|ауд|акт|тест|контр|проект|раб|итог|эсс|бон|квиз|сам|зач|доп|дом|инд|ref|exam|test|quiz|hw|lab|mid|sem|proj)/iu;
+
 /** «Одз, Окр, Оэкз» → «дз, кр, экз»: буква О значит «оценка» и только мешает читать. */
 function readableNames(parts) {
   const stripped = parts.map((part) => part.name.replace(/^[OОoо]_/u, "").trim());
   const prefixed = parts.length > 2 && parts.every((part) => /^[OО]_?\p{L}/u.test(part.name));
   return parts.map((part, index) => {
     let name = stripped[index];
-    if (prefixed || /^[OО]\p{Ll}/u.test(part.name)) name = part.name.replace(/^[OО]_?/u, "");
+    const rest = part.name.replace(/^[OО]_?/u, "");
+    const word = /^[OО]\p{Ll}/u.test(part.name);
+    if (word ? GRADE_PART.test(rest) : prefixed) name = rest;
     name = name.replace(/_/g, " ").trim() || part.name;
     return { ...part, name: name[0].toUpperCase() + name.slice(1) };
   });

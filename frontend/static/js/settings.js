@@ -1,5 +1,5 @@
 // «Настройки»: часы учёбы, напоминания, календарь, тема и копия данных. Всё сохраняется сразу.
-import { $, $$, STORE, animate, load, node, save, setIcon, toast, tz, zoneOffset } from "./core.js";
+import { $, $$, STORE, animate, dateKey, load, node, save, setIcon, toast, tz, zoneOffset } from "./core.js";
 import { reloadPersonal, saveSettings, state } from "./store.js";
 import { askPermission, notificationsState } from "./reminders.js";
 
@@ -149,16 +149,49 @@ export function backup() {
   return { app: "vasya", version: 1, data };
 }
 
+const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const LISTS = {
+  "own-tasks": (item) => isObject(item) && typeof item.id === "string" && typeof item.title === "string",
+  "timetable-classes": (item) => isObject(item) && typeof item.course === "string"
+    && typeof item.start === "string" && typeof item.end === "string",
+};
+
+/** Копия добавляется к тому, что уже есть: на телефоне и ноутбуке накапливается разное. */
+function merged(key, now, copy) {
+  if (key in LISTS) {
+    const fresh = copy.filter(LISTS[key]);
+    // Пары из файла заменяются целиком: иначе перенесённые остались бы и на старом месте.
+    const dated = key === "timetable-classes" && fresh.some((item) => item.date);
+    const same = new Set(fresh.map((item) => item.id));
+    return [...now.filter((item) => !same.has(item.id) && !(dated && item.date)), ...fresh];
+  }
+  if (Array.isArray(copy)) return [...new Set([...now, ...copy.filter((item) => typeof item === "string")])];
+  if (key !== "grades") return { ...now, ...copy };
+  const courses = { ...now };
+  for (const [name, entry] of Object.entries(copy)) {
+    if (isObject(entry)) courses[name] = { ...now[name], ...entry, scores: { ...now[name]?.scores, ...entry.scores } };
+  }
+  return courses;
+}
+
 /** Возвращает количество восстановленных разделов; чужой файл не трогает данные. */
 export function restore(text) {
   let file = null;
   try { file = JSON.parse(text); } catch { /* сообщение ниже */ }
-  if (file?.app !== "vasya" || !file.data || typeof file.data !== "object") {
+  if (file?.app !== "vasya" || !isObject(file.data)) {
     throw new Error("Это не копия ВАСИ: выбери файл vasya-….json.");
   }
-  const keys = PORTABLE.filter((key) => file.data[key] && typeof file.data[key] === "object");
-  for (const key of keys) save(key, file.data[key]);
-  return keys.length;
+  let count = 0;
+  for (const key of PORTABLE) {
+    const copy = file.data[key];
+    const list = !["overrides", "settings", "grades"].includes(key);
+    if (list ? !Array.isArray(copy) : !isObject(copy)) continue;
+    if (!save(key, merged(key, load(key, list ? [] : {}), copy))) {
+      throw new Error("Хранилище браузера закрыто или заполнено.");
+    }
+    count += 1;
+  }
+  return count;
 }
 
 function setupBackup(onRestored) {
@@ -166,7 +199,7 @@ function setupBackup(onRestored) {
     const link = node("a");
     const url = URL.createObjectURL(new Blob([JSON.stringify(backup(), null, 1)], { type: "application/json" }));
     link.href = url;
-    link.download = "vasya-" + new Date().toISOString().slice(0, 10) + ".json";
+    link.download = "vasya-" + dateKey() + ".json";
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
@@ -179,7 +212,7 @@ function setupBackup(onRestored) {
       restore(await file.text());
       reloadPersonal();
       onRestored();
-      toast("Данные загружены", "Свои задания, пары, оценки и отметки на месте.");
+      toast("Данные загружены", "Они добавлены к тем, что уже были в этом браузере.");
     } catch (error) { toast("Копия не загрузилась", error.message, "error"); }
   });
 }

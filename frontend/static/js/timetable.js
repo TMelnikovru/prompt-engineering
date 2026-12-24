@@ -343,7 +343,7 @@ export function createTimetableController({ getRecommendations }) {
         ...found.map((item, index) => ({ ...item, id: "ics-" + index })),
       ];
       persistClasses();
-      const today = app.dashboard?.plan?.date || dateKey();
+      const today = dateKey();
       const next = found.find((item) => item.date >= today);
       const target = mondayOf((next || found.at(-1)).date);
       state.weekOffset = Math.round((Date.parse(target) - Date.parse(mondayOf(today))) / (7 * 86400000));

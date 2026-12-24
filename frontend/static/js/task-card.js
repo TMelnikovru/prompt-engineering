@@ -1,5 +1,5 @@
 // Карточка задания и её части: плитка даты, срок, подтверждение, правки студента.
-import { $, button, clock, dayMonth, daysBetween, duration, emit, icon, moment, node, outLink, safeUrl, toast } from "./core.js";
+import { $, afterPress, button, clock, dayMonth, daysBetween, duration, emit, icon, moment, node, outLink, safeUrl, toast } from "./core.js";
 import {
   changeFor, deadline, deadlineText, isDone, isOverdue, isStudy, minutesFor, priorityFor, removeOwn,
   setDone, setHidden, setOverride, signatureText, sourceName, state, today,
@@ -72,7 +72,8 @@ export const cleanUrl = (value) => (safeUrl(value) ? value.trim().replace(/\/+$/
 
 export function linkTitle(href) {
   const url = new URL(href);
-  const last = decodeURIComponent(url.pathname.split("/").filter(Boolean).at(-1) || "").replace(/_/g, " ");
+  let last = url.pathname.split("/").filter(Boolean).at(-1) || "";
+  try { last = decodeURIComponent(last).replace(/_/g, " "); } catch { last = ""; } // Адрес не в UTF-8.
   const host = url.hostname.replace(/^www\./, "");
   return last && last.length <= 60 && /\p{L}/u.test(last) ? last + " · " + host : host;
 }
@@ -138,7 +139,7 @@ function evidenceBlock(task) {
 function corrections(task) {
   const row = node("div", "suggestions");
   const changed = state.overrides[task.id];
-  row.append(node("span", "suggestions-label", changed ? "Твоя оценка:" : "Оценка агента:"));
+  row.append(node("span", "suggestions-label", changed || task.own ? "Твоя оценка:" : "Оценка агента:"));
 
   const priority = node("label", "suggestion", "приоритет ");
   const select = node("select");
@@ -161,7 +162,7 @@ function corrections(task) {
   input.setAttribute("aria-label", "Сколько минут займёт");
   input.addEventListener("change", () => {
     const value = Math.round(Number(input.value));
-    if (value >= 1 && value <= 6000) setOverride(task, { minutes: value });
+    if (value >= 1 && value <= 6000) afterPress(() => setOverride(task, { minutes: value }));
     else input.value = minutesFor(task) ?? "";
   });
   minutes.append(input, document.createTextNode(" мин"));

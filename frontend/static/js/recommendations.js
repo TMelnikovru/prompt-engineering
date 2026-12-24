@@ -438,6 +438,21 @@ export function createRecommendationsController({ getProgram, onToast, onUpdated
   });
 
   return {
+    /** Избранное и интересы изменились в другой вкладке, пришли из копии или удалены при выходе. */
+    reload: () => {
+      const channels = JSON.stringify(state.customChannels);
+      Object.assign(state, {
+        interests: load("rec-interests", []),
+        customChannels: load("rec-channels", []),
+        saved: new Set(load("rec-saved", [])),
+        hidden: new Set(load("rec-hidden", [])),
+      });
+      if (JSON.stringify(state.customChannels) !== channels) {
+        state.channelFilter = "";
+        if (channelInput) channelInput.value = (state.customChannels.length ? state.customChannels : DEFAULT_CHANNELS).join(", ");
+        loadData({ refresh: false });
+      } else if (state.data) renderAll();
+    },
     load: () => loadData({ refresh: false }),
     refresh: () => loadData({ refresh: true }),
     getData: () => state.data,

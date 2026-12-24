@@ -21,6 +21,20 @@ CASES = {
     "встреча 32.13": ("Встреча 32.13", None, None, None),
     "разобрать 2 мая": ("Разобрать", "2027-05-02", None, None),
     "тест 7 марта 1 ч 30 мин": ("Тест", "2027-03-07", None, 90),
+    # Дробь — это длительность или номер главы, а не день и месяц.
+    "Эссе к вторнику 1.5 часа": ("Эссе", "2026-12-29", None, 90),
+    "Прочитать главу 3.2 к вторнику": ("Прочитать главу 3.2", "2026-12-29", None, None),
+    "отчёт к пятнице 15.01": ("Отчёт", "2027-01-15", None, None),
+    "дз в следующую среду": ("Дз", "2026-12-30", None, None),
+    "дз в следующую пятницу": ("Дз", "2027-01-01", None, None),
+    "проект через 2 недели": ("Проект", "2027-01-08", None, None),
+    "лаба до 18 ч": ("Лаба", "2026-12-25", "18:00", None),
+    "Решить https://contest.yandex.ru/12.10 к вторнику": ("Решить", "2026-12-29", None, None),
+    "https://www.youtube.com/watch?v=1": ("Открыть youtube.com", None, None, None),
+}
+LINKS = {
+    "Решить https://contest.yandex.ru/12.10 к вторнику": "https://contest.yandex.ru/12.10",
+    "https://www.youtube.com/watch?v=1": "https://www.youtube.com/watch?v=1",
 }
 
 
@@ -45,3 +59,5 @@ def test_quick_add_understands_russian_and_never_invents_time():
         for text, r in zip(CASES, results, strict=True)
     }
     assert actual == CASES
+    links = {text: r["url"] for text, r in zip(CASES, results, strict=True) if r["url"]}
+    assert links == LINKS

@@ -111,12 +111,13 @@ function describe(parsed) {
     parts.push((near || weekday(parsed.date) + ", " + dayMonth(parsed.date, "long")) + (parsed.time ? " до " + parsed.time : ""));
   } else parts.push("без срока");
   if (parsed.minutes) parts.push("займёт " + duration(parsed.minutes));
+  if (parsed.url) parts.push("со ссылкой");
   return parts.join(", ");
 }
 
 /** «матан: дз 5» → курс до двоеточия, если такой курс уже есть. */
 function splitCourse(title) {
-  const cut = title.indexOf(":");
+  const cut = title.search(/:(?!\/\/)/);
   if (cut < 2) return { title, course: "" };
   const prefix = title.slice(0, cut).trim();
   const course = [...new Set(state.dashboard.tasks.map((task) => task.course))]
@@ -140,7 +141,7 @@ function setupQuickAdd() {
     event.preventDefault();
     const parsed = parseQuickTask(input.value, today());
     if (!parsed.title) { input.focus(); return; }
-    saveOwn({ id: newId(), ...parsed, ...splitCourse(parsed.title), note: "", url: "" });
+    saveOwn({ id: newId(), ...parsed, ...splitCourse(parsed.title), note: "" });
     toast("Добавлено в план", describe(parsed)[0].toUpperCase() + describe(parsed).slice(1) + ".");
     form.reset();
     hint.textContent = idle;

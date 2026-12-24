@@ -63,12 +63,16 @@ export function compose() {
   if (!state.raw) { state.dashboard = null; return; }
   const tasks = [...state.raw.tasks, ...state.own.map(ownToTask)].filter((task) => !state.hidden.has(task.id));
   const known = new Set(tasks.map((task) => task.id));
-  const base = state.plan || state.raw.plan;
+  const day = today();
+  // Вчерашний план не выдаём за сегодняшний: без связи лучше честно пустой день.
+  const base = [state.plan, state.raw.plan].find((plan) => plan?.date === day)
+    || { ...state.raw.plan, blocks: [], unscheduled_task_ids: [], at_risk_task_ids: [], note: "" };
   state.dashboard = {
     ...state.raw,
     tasks,
     plan: {
       ...base,
+      date: day,
       blocks: base.blocks.filter((block) => known.has(block.task_id)),
       unscheduled_task_ids: base.unscheduled_task_ids.filter((id) => known.has(id)),
       at_risk_task_ids: (base.at_risk_task_ids || []).filter((id) => known.has(id)),
@@ -76,7 +80,8 @@ export function compose() {
   };
 }
 
-export const today = () => state.dashboard?.plan.date || dateKey();
+/** Сегодня — по часам, а не по дате последнего плана: ответ сервера бывает вчерашним. */
+export const today = () => dateKey();
 export const taskById = (id) => state.dashboard?.tasks.find((task) => task.id === id);
 export const isDone = (task) => task.status === "done" || state.done.has(task.id);
 export const isStudy = (task) => task.kind === "study";
@@ -227,6 +232,8 @@ export function showHidden() {
 }
 
 export function setOverride(task, patch) {
+  const own = state.own.find((item) => item.id === task.id);
+  if (own && patch.minutes) { saveOwn({ ...own, minutes: patch.minutes }); return; }
   state.overrides[task.id] = { ...state.overrides[task.id], ...patch };
   save("overrides", state.overrides);
   emit("personal");
@@ -236,6 +243,12 @@ export function saveOwn(item) {
   const index = state.own.findIndex((entry) => entry.id === item.id);
   if (index < 0) state.own.push(item);
   else state.own[index] = item;
+  // Длительность своего задания хранится в нём самом: старая правка её бы перекрыла.
+  if (state.overrides[item.id]?.minutes) {
+    delete state.overrides[item.id].minutes;
+    if (!Object.keys(state.overrides[item.id]).length) delete state.overrides[item.id];
+    save("overrides", state.overrides);
+  }
   const stored = save("own-tasks", state.own);
   if (!stored) toast("Браузер не сохранил задание", "Хранилище закрыто или заполнено. Задание пропадёт после перезагрузки.", "error");
   emit("personal");

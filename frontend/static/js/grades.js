@@ -80,7 +80,7 @@ function answers(components, totals) {
   return block;
 }
 
-function scoreRow(view, part) {
+function scoreRow(view, part, onScore) {
   const row = node("label", "grade-part");
   const name = node("span", "grade-part-name", part.name);
   name.append(node("small", "", part.bonus ? "бонус × " + format(part.weight) : percent(part.weight)));
@@ -98,10 +98,12 @@ function scoreRow(view, part) {
       toast("Оценка не понятна", "Введи число от 0 до 10 или дробь, например 17/20.", "error");
       return;
     }
+    input.removeAttribute("aria-invalid");
+    input.value = score === null ? "" : format(score);
     if (score === null) delete entry.scores[part.name];
     else entry.scores[part.name] = score;
     persist();
-    renderGrades();
+    onScore();
   });
   row.append(name, input);
   return row;
@@ -122,6 +124,15 @@ function formulaDetails(view) {
   body.append(button("button button-quiet", "Изменить формулу", () => openCourseDialog(view.name)));
   details.append(body);
   return details;
+}
+
+function courseResults(components, totals) {
+  const summary = node("p", "grade-summary");
+  if (totals.gradedWeight) {
+    summary.append(node("strong", "", format(totals.average)),
+      node("span", "", "средний балл, учтено " + percent(totals.gradedWeight) + " итога"));
+  } else summary.append(node("span", "", "Впиши первую оценку, и ВАСЯ посчитает остальное."));
+  return [summary, scaleBar(totals), answers(components, totals)];
 }
 
 function courseCard(view) {
@@ -154,14 +165,18 @@ function courseCard(view) {
     head.append(label);
   }
   const totals = courseTotals(view.components);
-  const summary = node("p", "grade-summary");
-  if (totals.gradedWeight) {
-    summary.append(node("strong", "", format(totals.average)),
-      node("span", "", "средний балл, учтено " + percent(totals.gradedWeight) + " итога"));
-  } else summary.append(node("span", "", "Впиши первую оценку, и ВАСЯ посчитает остальное."));
+  let results = courseResults(view.components, totals);
+  // Меняем только расчёт: поля остаются на месте, и следующую оценку можно вписывать сразу.
+  const update = () => {
+    const { components } = courseView(view.name);
+    const next = courseResults(components, courseTotals(components));
+    results.forEach((item, index) => item.replaceWith(next[index]));
+    results = next;
+    renderOverview();
+  };
   const parts = node("div", "grade-parts");
-  parts.append(...view.components.map((part) => scoreRow(view, part)));
-  card.append(summary, scaleBar(totals), answers(view.components, totals), parts);
+  parts.append(...view.components.map((part) => scoreRow(view, part, update)));
+  card.append(...results, parts);
   if (Math.abs(totals.totalWeight - 1) > 0.011) {
     card.append(node("p", "settings-hint", totals.totalWeight > 1
       ? "Веса дают " + percent(totals.totalWeight) + ": лишнее работает как запас, выше 10 оценка не поднимется."
@@ -171,14 +186,28 @@ function courseCard(view) {
   return card;
 }
 
-export function renderGrades() {
-  const list = $("#grade-list");
-  if (!list || !state.dashboard) return;
+function allViews() {
   const names = new Set(grading.map((item) => item.course));
   for (const [name, entry] of Object.entries(courses)) {
     if (entry.own?.length || Object.keys(entry.scores || {}).length) names.add(name);
   }
-  const views = [...names].map(courseView);
+  return [...names].map(courseView);
+}
+
+function renderOverview() {
+  const graded = allViews().map((view) => courseTotals(view.components)).filter((totals) => totals.gradedWeight);
+  const line = $("#grades-overview");
+  line.hidden = graded.length < 2;
+  if (line.hidden) return;
+  const mean = graded.reduce((sum, totals) => sum + totals.average, 0) / graded.length;
+  line.textContent = "Средний балл сейчас " + format(mean) + " по " + graded.length + " "
+    + plural(graded.length, "курсу", "курсам", "курсам") + ".";
+}
+
+export function renderGrades() {
+  const list = $("#grade-list");
+  if (!list || !state.dashboard) return;
+  const views = allViews();
   // Курсы, где уже есть оценки, и понятные формулы идут первыми.
   const rank = (view) => (Object.keys(view.entry.scores || {}).length ? 0 : view.components.length ? 1 : 2);
   views.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "ru"));
@@ -188,14 +217,7 @@ export function renderGrades() {
     failed || "Добавь курс и вставь формулу из его программы: ВАСЯ посчитает, сколько нужно на экзамене.",
     button("button button-primary", "Добавить курс", () => openCourseDialog()),
   )]));
-  const graded = views.map((view) => courseTotals(view.components)).filter((totals) => totals.gradedWeight);
-  const line = $("#grades-overview");
-  line.hidden = graded.length < 2;
-  if (graded.length > 1) {
-    const mean = graded.reduce((sum, totals) => sum + totals.average, 0) / graded.length;
-    line.textContent = "Средний балл сейчас " + format(mean) + " по " + graded.length + " "
-      + plural(graded.length, "курсу", "курсам", "курсам") + ".";
-  }
+  renderOverview();
 }
 
 export async function loadGrades() {
@@ -217,6 +239,12 @@ export async function loadGrades() {
   }
   loadedFor = key;
   renderGrades();
+}
+
+/** Баллы и формулы изменились в другой вкладке или пришли из копии. */
+export function reloadGrades() {
+  courses = load("grades", {});
+  if (state.view === "grades") renderGrades();
 }
 
 export function resetGrades() {

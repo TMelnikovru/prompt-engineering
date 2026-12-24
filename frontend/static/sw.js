@@ -1,8 +1,16 @@
 // Офлайн-режим и уведомления. Версию подставляет сервер: новая сборка обновляет кэш.
 const CACHE = "vasya-__VERSION__";
 const STATIC = "/static/__VERSION__/";
+const FILES = __FILES__;
 
-self.addEventListener("install", () => self.skipWaiting());
+// Новую сборку скачиваем целиком до того, как убрать прошлую: сайт открывается без сети всегда.
+self.addEventListener("install", (event) => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll([new Request("/", { cache: "reload" }), ...FILES.map((name) => STATIC + name)]);
+    await self.skipWaiting();
+  })());
+});
 
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {

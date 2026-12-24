@@ -1,13 +1,13 @@
 // Точка входа: навигация, загрузка данных и связь разделов между собой.
-import { $, $$, animate, clock, courseName, dateKey, emit, forget, load, node, on, plural, moment, emptyBlock, save, setTimezone, toast, weekday, dayMonth } from "./core.js";
+import { $, $$, animate, clock, courseName, dateKey, emit, forget, load, node, on, plural, moment, emptyBlock, save, setTimezone, since, STORE, toast, weekday, dayMonth } from "./core.js";
 import { fetchDashboard, fetchPlan, fetchSummary } from "./api.js";
 import { compose, detectChanges, isDone, isStudy, planRequest, reloadPersonal, spentToday, state } from "./store.js";
 import { renderToday } from "./today.js";
 import { renderTasks, revealTask, setupTasks } from "./tasks.js";
 import { renderMaterials, setupMaterials } from "./materials.js";
-import { loadOwner, renderSources, setupSources } from "./sources.js";
+import { closeOwner, loadOwner, renderSources, setupSources } from "./sources.js";
 import { loadWatcher, setupTelegram } from "./telegram-panel.js";
-import { loadGrades, renderGrades, resetGrades, setupGrades } from "./grades.js";
+import { loadGrades, reloadGrades, renderGrades, resetGrades, setupGrades } from "./grades.js";
 import { renderSettings, setupSettings } from "./settings.js";
 import { checkReminders } from "./reminders.js";
 import { setupSearch } from "./search.js";
@@ -18,6 +18,7 @@ import { setupProfile } from "./dsba.js";
 
 const MAIN_VIEWS = ["today", "tasks", "timetable", "grades", "materials", "recommendations", "fkn", "telegram", "summary", "sources", "settings", "account"];
 const REFRESH = 3 * 60000; // Источники обновляет сервер, странице достаточно заглядывать за новым.
+const BACKGROUND_REFRESH = 10 * 60000;
 const CACHE_LIMIT = 1_500_000;
 const HOME_TITLE = document.title;
 const scenario = new URLSearchParams(location.search).get("scenario") || "default";
@@ -172,13 +173,17 @@ function accept(raw) {
   replan();
   if (state.fresh.size) setTimeout(() => state.fresh.clear(), 4000);
   checkReminders();
+  // Вход владельца мог случиться в другой вкладке или когда проверка не дошла до сервера.
+  if (Boolean(raw.meta.owner) !== state.owner.owner) ownerReady.then(() => {
+    if (state.raw && Boolean(state.raw.meta.owner) !== state.owner.owner) loadOwner();
+  });
 }
 
 async function remember() {
   const { raw } = state;
   await ownerReady;
-  // Личные письма и чаты владельца не оставляем в браузере.
-  if (state.owner.owner) { forget("cache"); return; }
+  // Личные письма и чаты владельца не оставляем в браузере. Ответ сервера надёжнее своей отметки.
+  if (state.owner.owner || raw?.meta.owner) { forget("cache"); return; }
   if (!raw || raw !== state.raw) return; // Пока узнавали владельца, профиль сменили.
   const cache = { key: profileKey(), at: updatedAt, raw, plan: state.plan };
   if (JSON.stringify(cache).length < CACHE_LIMIT) save("cache", cache);
@@ -213,20 +218,24 @@ async function loadDashboard() {
   loading = false;
   control.classList.remove("is-loading");
   if (key !== profileKey()) { again = false; loadDashboard(); return; }
+  // Заставку убираем и тогда, когда показать данные не вышло: иначе страница зависла бы на ней.
+  hideSplash();
   if (raw) {
     updatedAt = Date.now();
     $("#load-error").hidden = true;
-    accept(raw);
+    try { accept(raw); } catch (error) {
+      setSync("error", "Не всё получилось показать", error.message);
+      throw error; // Подробности останутся в консоли браузера.
+    }
     remember();
     setSync(state.dataSource === "fake" ? "demo" : "ok", "Обновлено в " + clock(updatedAt));
   } else {
-    setSync("error", updatedAt ? "Нет связи, данные от " + clock(updatedAt) : "Нет связи", problem.message);
+    setSync("error", updatedAt ? "Нет связи, данные от " + since(updatedAt) : "Нет связи", problem.message);
     if (!state.dashboard) {
       $("#load-error-text").textContent = problem.message;
       $("#load-error").hidden = false;
     }
   }
-  hideSplash();
   if (again) { again = false; loadDashboard(); }
 }
 
@@ -340,13 +349,15 @@ const profile = setupProfile({
     loadDashboard();
     activities.load();
   },
-  onLogout({ dataSource, sourceId }) {
+  async onLogout({ dataSource, sourceId }) {
     reloadPersonal();
     resetGrades();
-    timetable.reload();
+    activities.reload();
     Object.assign(state, { dataSource, sourceId, raw: null, plan: null, dashboard: null, course: "", filter: "all", day: "" });
+    timetable.reload();
     location.hash = "today";
     applyView();
+    await closeOwner();
     loadDashboard();
   },
 });
@@ -362,13 +373,14 @@ on("settings", () => replan());
 on("reload", refresh);
 on("owner", () => {
   for (const link of $$("[data-owner-only]")) link.hidden = !state.owner.owner;
+  $("#logout-owner").hidden = !(state.owner.owner && state.owner.login_available);
   if (state.owner.owner) { forget("cache"); loadWatcher(); }
   if (state.dashboard) { renderMeta(); renderSources(); }
   if (state.view && requestedView() !== state.view) showView({ focus: false });
   moveIndicator();
 });
 on("open-task", (id) => { location.hash = "tasks"; showView({ focus: false }); revealTask(id); });
-on("open-day", (day) => { state.day = day; state.view === "tasks" ? renderTasks() : (location.hash = "tasks"); });
+on("open-day", (day) => { Object.assign(state, { day, course: "" }); state.view === "tasks" ? renderTasks() : (location.hash = "tasks"); });
 
 setupTasks();
 setupMaterials();
@@ -377,7 +389,15 @@ setupSources();
 setupTelegram();
 setupSidebar();
 setupSearch(() => activities.getData()?.items || []);
-setupSettings(() => { timetable.reload(); resetGrades(); emit("personal"); emit("settings"); });
+/** Своё читаем из браузера заново: после загрузки копии и после правки в другой вкладке. */
+function rereadPersonal() {
+  reloadPersonal();
+  timetable.reload();
+  reloadGrades();
+  activities.reload();
+  emit("personal");
+}
+setupSettings(rereadPersonal);
 
 $("#refresh-button").addEventListener("click", refresh);
 $("#retry-button").addEventListener("click", loadDashboard);
@@ -392,14 +412,39 @@ for (const item of $$("[data-until]")) item.hidden = dateKey() > item.dataset.un
 
 window.addEventListener("hashchange", () => showView());
 window.addEventListener("resize", moveIndicator);
-window.addEventListener("offline", () => setSync("error", updatedAt ? "Нет сети, данные от " + clock(updatedAt) : "Нет сети"));
+window.addEventListener("offline", () => setSync("error", updatedAt ? "Нет сети, данные от " + since(updatedAt) : "Нет сети"));
 window.addEventListener("online", loadDashboard);
 document.fonts?.ready.then(moveIndicator);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && Date.now() - updatedAt > 60000) loadDashboard();
 });
-setInterval(() => { if (!document.hidden) loadDashboard(); }, REFRESH);
-setInterval(checkReminders, 60000);
+
+// Вторая вкладка пишет в то же хранилище. Без этого она вернула бы старое поверх нового.
+const PERSONAL_KEYS = ["done", "done-today", "hidden", "overrides", "own-tasks", "settings", "timetable-classes", "grades", "changes", "rec-interests", "rec-channels", "rec-saved", "rec-hidden"];
+let rereadTimer = 0;
+window.addEventListener("storage", ({ key }) => {
+  if (key === null || key === STORE + "profile") { location.reload(); return; }
+  if (!PERSONAL_KEYS.some((name) => key === STORE + name)) return;
+  clearTimeout(rereadTimer);
+  rereadTimer = setTimeout(rereadPersonal, 50);
+});
+
+setInterval(() => {
+  // В фоне вкладка нужна только напоминаниям: им важен свежий срок, но торопиться некуда.
+  if (!document.hidden) loadDashboard();
+  else if (state.settings.notify && Date.now() - updatedAt > BACKGROUND_REFRESH) loadDashboard();
+}, REFRESH);
+let day = dateKey();
+setInterval(() => {
+  if (day !== dateKey() && state.raw) {
+    // Наступил новый день: «завтра» стало «сегодня», даже если связи нет.
+    day = dateKey();
+    compose();
+    render();
+    replan();
+  }
+  checkReminders();
+}, 60000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => { /* сайт работает и без него */ });
 
 Object.assign(state, { dataSource: profile.current().dataSource, sourceId: profile.current().sourceId });

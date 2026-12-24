@@ -541,7 +541,7 @@
 
             <fieldset class="settings-card">
               <legend>Копия данных</legend>
-              <p class="settings-hint">Свои задания, пары, оценки и отметки живут только в этом браузере. Сохрани файл, чтобы перенести их на телефон или другой компьютер.</p>
+              <p class="settings-hint">Свои задания, пары, оценки и отметки живут только в этом браузере. Сохрани файл, чтобы перенести их на телефон или другой компьютер: там они добавятся к тому, что уже есть.</p>
               <div class="choice-row">
                 <button class="button button-ghost" id="backup-save" type="button">Сохранить файл</button>
                 <label class="button button-ghost file-button">Загрузить файл<input class="visually-hidden" type="file" id="backup-file" accept=".json,application/json"></label>
@@ -751,6 +751,7 @@
     <form class="sheet-form" method="dialog">
       <h2 class="sheet-title" id="logout-title">Выйти и удалить данные?</h2>
       <p>Свои задания, пары, оценки и отметки хранятся только в этом браузере. После выхода их не вернуть, если нет копии.</p>
+      <p id="logout-owner" hidden>Личные источники (SmartLMS, Classroom, Telegram) тоже закроются: открыть их снова поможет ключ владельца.</p>
       <div class="sheet-actions">
         <button class="button button-quiet" id="logout-backup" type="button">Сохранить копию</button>
         <button class="button button-ghost" value="cancel">Остаться</button>

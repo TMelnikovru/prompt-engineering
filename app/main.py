@@ -1,5 +1,7 @@
 import asyncio
+import json
 import logging
+import re
 from contextlib import asynccontextmanager, suppress
 from hashlib import sha256
 from pathlib import Path
@@ -39,6 +41,18 @@ class ImmutableFiles(StaticFiles):
     def file_response(self, *args, **kwargs) -> Response:
         response = super().file_response(*args, **kwargs)
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
+class AnyBuildFiles(StaticFiles):
+    """Адреса прошлых сборок: страница, открытая до обновления сервера, не теряет файлы."""
+
+    def lookup_path(self, path: str):
+        return super().lookup_path(re.sub(r"^[0-9a-f]{12}[/\\]", "", path))
+
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
         return response
 
 
@@ -162,7 +176,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.mount(
         "/static/" + asset_version, ImmutableFiles(directory=static_root), name="static"
     )
-    application.mount("/static", StaticFiles(directory=static_root), name="static-legacy")
+    application.mount("/static", AnyBuildFiles(directory=static_root), name="static-legacy")
     templates = Jinja2Templates(directory=ROOT / "frontend" / "templates")
 
     @application.get("/demo/materials/{slug}", response_class=HTMLResponse, include_in_schema=False)
@@ -197,7 +211,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     # Service worker действует только на свой путь и ниже, поэтому отдаётся из корня сайта.
-    worker = (static_root / "sw.js").read_text("utf-8").replace("__VERSION__", asset_version)
+    offline = [
+        path.relative_to(static_root).as_posix()
+        for pattern in ("js/*.js", "css/app.css", "fonts/*.woff2", "icons.svg")
+        for path in sorted(static_root.glob(pattern))
+        if path.name != "telegram.js"
+    ]
+    worker = (static_root / "sw.js").read_text("utf-8")
+    worker = worker.replace("__VERSION__", asset_version).replace("__FILES__", json.dumps(offline))
 
     @application.get("/sw.js", include_in_schema=False)
     def service_worker() -> Response:

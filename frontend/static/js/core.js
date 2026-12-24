@@ -146,6 +146,9 @@ export const addDays = (day, count) =>
 
 export const daysBetween = (from, to) => Math.round((noon(to) - noon(from)) / 86400000);
 
+/** Когда получены данные: сегодня хватает времени, для вчерашних нужна и дата. */
+export const since = (value) => (dateKey(value) === dateKey() ? clock(value) : moment(value));
+
 export const moment = (value) => dayMonth(dateKey(value)) + " в " + clock(value);
 
 /** «2026-10-28» и «18:00» в поясе сервера → точный момент ISO. */
@@ -204,10 +207,13 @@ export function flip(list, before) {
 }
 
 /* ---------- Перерисовка без потери места: фокус и раскрытые карточки остаются ---------- */
+const FOCUSABLE = "a[href], button, input, select, textarea, summary";
+
 export function keepPlace(root, render) {
   const opened = new Set($$("details[open]", root).map((item) => item.closest("[data-key]")?.dataset.key));
   const active = root.contains(document.activeElement) ? document.activeElement : null;
   const owner = active?.closest("[data-key]")?.dataset.key;
+  const place = owner ? $$(FOCUSABLE, active.closest("[data-key]")).indexOf(active) : -1;
   const role = active?.dataset.focus || (active?.tagName === "SUMMARY" ? "summary" : null);
   render();
   for (const item of $$("details", root)) {
@@ -220,7 +226,28 @@ export function keepPlace(root, render) {
   const target = card && role
     ? $(role === "summary" ? "summary" : `[data-focus="${CSS.escape(role)}"]`, card)
     : null;
-  (target || root).focus?.({ preventScroll: true });
+  const near = card && $$(FOCUSABLE, card)[place];
+  (target || (near?.tagName === active.tagName ? near : null) || root).focus?.({ preventScroll: true });
+}
+
+/**
+ * Поле сообщает о правке, когда из него уходят. Перерисовать страницу в этот миг — значит
+ * убрать из-под пальца кнопку, на которую нажимают. Поэтому ждём, пока нажатие закончится.
+ */
+let pressed = false;
+if (typeof addEventListener === "function") {
+  addEventListener("pointerdown", () => { pressed = true; }, true);
+  for (const name of ["pointerup", "pointercancel"]) addEventListener(name, () => { pressed = false; }, true);
+}
+export function afterPress(run) {
+  if (!pressed) { setTimeout(run); return; }
+  const done = () => {
+    removeEventListener("pointerup", done, true);
+    removeEventListener("pointercancel", done, true);
+    setTimeout(run);
+  };
+  addEventListener("pointerup", done, true);
+  addEventListener("pointercancel", done, true);
 }
 
 /* ---------- Всплывающие сообщения ---------- */

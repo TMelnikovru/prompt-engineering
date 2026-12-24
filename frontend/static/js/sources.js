@@ -113,6 +113,15 @@ export async function loadOwner() {
   if (state.owner.owner) await loadClassroom();
 }
 
+/** Выход из профиля закрывает и личные источники: иначе следующий человек увидел бы чужие задания. */
+export async function closeOwner() {
+  if (!state.owner.owner || !state.owner.login_available) return;
+  try {
+    applyOwner(await logoutOwner());
+    classroom = null;
+  } catch { toast("Личные источники остались открытыми", "Нет связи с сервером. Закрой их в «Источниках».", "error"); }
+}
+
 async function loadClassroom() {
   try { classroom = await fetchClassroomStatus(); } catch { classroom = null; }
   if (state.dashboard) renderSources();

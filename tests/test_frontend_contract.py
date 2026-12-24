@@ -46,9 +46,15 @@ def test_installed_app_files_and_long_lived_static_cache():
         assert "immutable" in api.get(script).headers["cache-control"]
         # Адрес без версии живёт недолго: по нему файл может смениться.
         assert "immutable" not in api.get("/static/js/app.js").headers.get("cache-control", "")
+        # Страница, открытая до обновления сервера, догружает файлы по адресу старой сборки.
+        old = api.get("/static/0123456789ab/fonts/HSESans-Bold.woff2")
+        assert old.status_code == 200 and old.headers["cache-control"] == "no-cache"
+        assert api.get("/static/0123456789ab/../../app/config.py").status_code == 404
+        assert api.get("/static/0123456789ab/%2e%2e/%2e%2e/app/config.py").status_code == 404
         worker = api.get("/sw.js")
         assert worker.headers["cache-control"] == "no-cache"
-        assert "__VERSION__" not in worker.text
+        assert "__VERSION__" not in worker.text and "__FILES__" not in worker.text
+        assert '"js/app.js"' in worker.text and '"fonts/HSESans-Bold.woff2"' in worker.text
         assert script.split("/")[2] in worker.text
         manifest = api.get("/manifest.webmanifest").json()
         for icon in manifest["icons"]:
