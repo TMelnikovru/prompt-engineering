@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse
 from app.api.ingestion import error
 from app.api.owner import owner_required
 from app.api.schemas import ApiError
-from app.security import is_owner
+from app.security import is_owner, site_url
 from app.services.google_classroom import (
     ClassroomError,
     build_authorization_url,
@@ -31,7 +31,7 @@ router = APIRouter(prefix="/api/v1/integrations/classroom", tags=["Google Classr
 def status(request: Request) -> Any:
     if denied := owner_required(request):
         return denied
-    return get_classroom_status(request.app.state.settings, str(request.base_url))
+    return get_classroom_status(request.app.state.settings, site_url(request))
 
 
 @router.get(
@@ -43,7 +43,7 @@ def auth_start(request: Request) -> Any:
     if denied := owner_required(request):
         return denied
     settings = request.app.state.settings
-    redirect_uri = resolve_redirect_uri(settings, str(request.base_url))
+    redirect_uri = resolve_redirect_uri(settings, site_url(request))
     try:
         url, _ = build_authorization_url(settings, redirect_uri)
     except ClassroomError as exc:
@@ -69,7 +69,7 @@ async def auth_callback(
         return RedirectResponse(url=f"/?{qs}#today", status_code=302)
 
     settings = request.app.state.settings
-    redirect_uri = resolve_redirect_uri(settings, str(request.base_url))
+    redirect_uri = resolve_redirect_uri(settings, site_url(request))
     try:
         await exchange_code_for_tokens(settings, code, redirect_uri)
         await sync_google_classroom(settings)
@@ -103,4 +103,4 @@ def disconnect(request: Request) -> Any:
     if denied := owner_required(request):
         return denied
     disconnect_classroom(request.app.state.settings)
-    return get_classroom_status(request.app.state.settings, str(request.base_url))
+    return get_classroom_status(request.app.state.settings, site_url(request))

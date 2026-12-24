@@ -18,18 +18,24 @@ from app.connectors.base import DocumentRecord
 from app.connectors.smartlms import SmartLmsError
 
 MAX_ICS_BYTES = 5_000_000
-# Служебные события окон Moodle («Reading opens/closes», «Тест открывается/закрывается»)
-# не являются реальными домашними заданиями.
-OPENING = re.compile(r"(\bopens|открывается|открытие|начинается)\W*$", re.I)
-CLOSING_WINDOW = re.compile(r"(\bcloses|закрывается|закрытие)\W*$", re.I)
+# Начало окна Moodle («Тест открывается») — не срок. Конец окна («Тест закрывается») — это
+# и есть срок теста, поэтому его оставляем, убрав служебное слово из названия.
+OPENING = re.compile(r"(\bopens|открывается|\((?:открытие|начало)\))\W*$", re.I)
+CLOSING = re.compile(r"\s*(?:\bcloses|закрывается|\((?:закрытие|окончание)\))\W*$", re.I)
+READING_WINDOW = re.compile(r"^(?:reading|чтение)\b", re.I)
 
 
 def is_smartlms_noise(title: str, course: str = "") -> bool:
-    """Отсеивает служебные календарные события Moodle (opens/closes)."""
+    """Отсеивает события, у которых нет срока сдачи: открытие окон и окна чтения."""
     cleaned = (title or "").strip()
-    if not cleaned:
+    if not cleaned or OPENING.search(cleaned):
         return True
-    return bool(OPENING.search(cleaned) or CLOSING_WINDOW.search(cleaned))
+    return bool(CLOSING.search(cleaned) and READING_WINDOW.search(cleaned))
+
+
+def deadline_title(title: str) -> str:
+    """«Контрольный тест 2 закрывается» → «Контрольный тест 2»."""
+    return CLOSING.sub("", title).strip() or title
 
 
 def _unfold(text: str) -> list[str]:
@@ -94,6 +100,7 @@ def event_record(event: dict, settings: Settings, fetched_at: datetime) -> Docum
     course = _unescape(event.get("CATEGORIES", ({}, ""))[1]).strip() or "SmartLMS"
     if is_smartlms_noise(title, course):
         return None
+    title = deadline_title(title)
     description = _unescape(event.get("DESCRIPTION", ({}, ""))[1]).strip()
     url = event.get("URL", ({}, ""))[1].strip() or settings.smartlms_base_url
     if isinstance(due, datetime):

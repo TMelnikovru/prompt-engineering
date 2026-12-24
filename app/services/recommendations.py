@@ -1,8 +1,8 @@
 """Сбор, разбор дайджестов и рекомендации ближайших курсов и лекций из Telegram-каналов ВШЭ.
 
 Работает в двух режимах:
-1. Из PostgreSQL (таблицы source_documents / document_versions для telegram_channels,
-   telegram и telegram_bot), если база подключена и содержит записи.
+1. Из PostgreSQL (таблицы source_documents / document_versions, только публичные каналы
+   telegram_channels), если база подключена и содержит записи.
 2. Напрямую через публичные страницы t.me/s/<канал> с коротким кешем в памяти, если
    БД не настроена или публичные каналы ещё не синхронизированы — это позволяет сразу
    показывать живые лекции, семинары и курсы из каналов «ФКН НИУ ВШЭ» и «ФКН внеучебка».
@@ -16,8 +16,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -38,6 +40,8 @@ from app.db.models import DocumentVersion, SourceDocument
 from app.db.session import Database
 from app.services.source_catalog import source_description
 from app.services.telegram_bot import sync_public_channels
+
+logger = logging.getLogger(__name__)
 
 EventCategory = Literal["lecture", "course", "workshop", "event"]
 UrgencyBucket = Literal["today", "soon", "this_week", "upcoming", "later", "past"]
@@ -220,11 +224,25 @@ RE_WORD_RANGE = re.compile(
     rf"(?:с\s+)?(\d{{1,2}})\s*(?:[–—-]|по)\s*(\d{{1,2}})\s+({MONTH_PATTERN})(?:\s+(\d{{4}}))?",
     re.IGNORECASE,
 )
+# «с 19 декабря по 17 января»: у начала и конца разные месяцы.
+RE_WORD_CROSS_RANGE = re.compile(
+    rf"(?<!\d)(\d{{1,2}})\s+({MONTH_PATTERN})(?:\s+(\d{{4}}))?\s*(?:г\.?\s*)?(?:[–—-]|по|до)\s*"
+    rf"(\d{{1,2}})\s+({MONTH_PATTERN})(?:\s+(\d{{4}}))?",
+    re.IGNORECASE,
+)
 RE_WORD_DATE = re.compile(
     rf"(?<!\d)(\d{{1,2}})\s+({MONTH_PATTERN})(?:\s+(\d{{4}}))?",
     re.IGNORECASE,
 )
 RE_TIME = re.compile(r"(?:в|с|,|\))\s*(\d{1,2}):(\d{2})(?!\d)|(?<!\d)(\d{1,2}):(\d{2})\s*[–—-]")
+# «12.12» без года — дата, только если рядом есть явный признак: иначе «Python 3.12»
+# превращается в 3 декабря.
+RE_DATE_CUE = re.compile(
+    r"когда|старт|начал[оа]|дедлайн|📆|🗓|\b(?:пн|вт|ср|чт|пт|сб|вс)\b|"
+    r"понедельник|вторник|сред[ауы]\b|четверг|пятниц|суббот|воскресень|\d{1,2}:\d{2}",
+    re.IGNORECASE,
+)
+RE_DATE_PREFIX = re.compile(r"(?:^\W*|(?<!\w)(?:до|с|со|по|на|от)\s+)$", re.IGNORECASE)
 RE_TIME_BARE = re.compile(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)")
 RE_REG_DEADLINE = re.compile(
     r"(?:регистрац\w*|подать\s+заявк\w*|при[её]м\s+заявок|дедлайн(?:\s+(?:регистрац\w*|подачи\s+заявок))?|запись)"
@@ -247,7 +265,8 @@ DIGEST_TITLE_RE = re.compile(
 SKIP_POST_RE = re.compile(
     r"розыгрыш|хочу\s+подарок|подарочных\s+наборов|счастливчиков|"
     r"обновили\s+фирменный\s+стиль|новый\s+выпуск\s+подкаста|"
-    r"#интервью|#выпускники|#видео\b",
+    r"#интервью|#выпускники|#видео\b|#мобильност|студенты\s+на\s+мобильности|"
+    r"читайте\s+в\s+интервью",
     re.IGNORECASE,
 )
 PAST_RECAP_RE = re.compile(
@@ -261,6 +280,18 @@ ANNOUNCEMENT_SIGNAL_RE = re.compile(
     r"жд[её]м\s+вас|принять\s+участие|состоится|пройд[её]т|стартует",
     re.IGNORECASE,
 )
+# Анонсом одиночный пост делает строка «Когда/Где/Старт» или прямое приглашение. Одного слова
+# «стартует» мало: оно встречается и в рассказах.
+SINGLE_EVENT_RE = re.compile(
+    r"(?:когда|старт|начало|где|место|дата|время)\s*:|📆|🗓|📍|регистрац|заявк|приглашаем|"
+    r"жд[её]м\s+вас|принять\s+участие|при[её]м|состоится|пройд[её]т|открыт[ао]?\s|last\s+call",
+    re.IGNORECASE,
+)
+RE_NAMED_EVENT = re.compile(
+    r"(?:курс\w*|программ\w*|школ\w*|интенсив\w*|лекци\w*|семинар\w*|хакатон\w*|"
+    r"мастер-класс\w*|конференци\w*|олимпиад\w*)\s+«([^»\n]{4,140})»",
+    re.IGNORECASE,
+)
 META_PREFIX_RE = re.compile(r"^(?:📆|🗓️?|🗺️?|📍|🐭|↩️|🔗|❗️?|⚠️|🎙️?|⭐️?|✏️|💡|✔️|🔅|📦|📕|⚪️)\s*")
 
 
@@ -272,6 +303,9 @@ class ChannelStatus(BaseModel):
     status: Literal["ok", "error"]
     error: str | None = None
     last_post_at: AwareDatetime | None = None
+    synced_at: AwareDatetime | None = Field(
+        default=None, description="Когда канал последний раз удалось прочитать."
+    )
 
 
 class RecommendedEvent(BaseModel):
@@ -291,6 +325,9 @@ class RecommendedEvent(BaseModel):
     date_text: str | None = None
     registration_deadline_date: date | None = None
     registration_deadline_text: str | None = None
+    registration_closed: bool = Field(
+        default=False, description="Срок регистрации прошёл, а событие ещё не началось."
+    )
     location: str | None = None
     is_online: bool | None = None
     is_free: bool | None = None
@@ -337,52 +374,72 @@ class _LiveCacheEntry:
     fetched_at: float
     synced_utc: datetime
     posts: list[PostInput]
-    statuses: list[ChannelStatus]
+    status: ChannelStatus
 
 
-_LIVE_CACHE: dict[tuple[str, ...], _LiveCacheEntry] = {}
+# Кеш ведётся по каналам, а не по спискам каналов: перестановка имён в запросе не создаёт
+# новую запись, а сбой одного канала не стирает его последний успешный снимок.
+_LIVE_CACHE: OrderedDict[str, _LiveCacheEntry] = OrderedDict()
+MAX_CACHED_CHANNELS = 50
+# Пределы на один пост и канал: чужой канал не должен занимать сервер разбором тысяч строк.
+MAX_EVENTS_PER_POST = 40
+MAX_EVENTS_PER_CHANNEL = 200
+MIN_REFRESH_SECONDS = 60
 
 
 def clear_live_cache() -> None:
     _LIVE_CACHE.clear()
 
 
+def _remember_channel(ref: str, entry: _LiveCacheEntry) -> None:
+    _LIVE_CACHE[ref] = entry
+    _LIVE_CACHE.move_to_end(ref)
+    while len(_LIVE_CACHE) > MAX_CACHED_CHANNELS:
+        _LIVE_CACHE.popitem(last=False)
+
+
 def _telegram_cache_file(settings: Settings) -> Path:
     return settings.local_data_dir / "telegram_channels.json"
+
+
+def _configured_channels(settings: Settings) -> set[str]:
+    return {"@" + channel_name(ref).lower() for ref in settings.telegram_public_channels}
 
 
 def _save_telegram_cache_to_disk(settings: Settings) -> None:
     if not settings.local_persistence:
         return
+    configured = _configured_channels(settings)
+    payload = {
+        ref: {
+            "synced_utc": entry.synced_utc.isoformat(),
+            "status": entry.status.model_dump(mode="json"),
+            "posts": [
+                {
+                    "external_id": p.external_id,
+                    "source_id": p.source_id,
+                    "channel_id": p.channel_id,
+                    "channel_title": p.channel_title,
+                    "url": p.url,
+                    "text": p.text,
+                    "published_at": p.published_at.isoformat(),
+                    "links": p.links,
+                    "line_links": {str(k): v for k, v in p.line_links.items()},
+                }
+                for p in entry.posts
+            ],
+        }
+        for ref, entry in _LIVE_CACHE.items()
+        if ref in configured
+    }
     try:
         target = _telegram_cache_file(settings)
         target.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            ",".join(key): {
-                "synced_utc": entry.synced_utc.isoformat(),
-                "statuses": [s.model_dump(mode="json") for s in entry.statuses],
-                "posts": [
-                    {
-                        "external_id": p.external_id,
-                        "source_id": p.source_id,
-                        "channel_id": p.channel_id,
-                        "channel_title": p.channel_title,
-                        "url": p.url,
-                        "text": p.text,
-                        "published_at": p.published_at.isoformat(),
-                        "links": p.links,
-                        "line_links": {str(k): v for k, v in p.line_links.items()},
-                    }
-                    for p in entry.posts
-                ],
-            }
-            for key, entry in _LIVE_CACHE.items()
-        }
         tmp = target.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         tmp.replace(target)
     except OSError:
-        pass
+        logger.warning("Не удалось сохранить кеш Telegram-каналов", exc_info=True)
 
 
 def load_persisted_telegram_cache(settings: Settings) -> int:
@@ -394,17 +451,19 @@ def load_persisted_telegram_cache(settings: Settings) -> int:
         return 0
     try:
         raw = json.loads(target.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            return 0
-        now_mono = time.monotonic()
-        now_utc = clock.now(UTC)
-        loaded = 0
-        for key_str, entry in raw.items():
-            key = tuple(item for item in key_str.split(",") if item)
-            if not key or key in _LIVE_CACHE or not isinstance(entry, dict):
-                continue
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(raw, dict):
+        return 0
+    configured = _configured_channels(settings)
+    now_mono = time.monotonic()
+    now_utc = clock.now(UTC)
+    loaded = 0
+    for ref, entry in raw.items():
+        if ref not in configured or ref in _LIVE_CACHE:
+            continue
+        try:
             synced_utc = datetime.fromisoformat(entry["synced_utc"]).astimezone(UTC)
-            age = max(0.0, (now_utc - synced_utc).total_seconds())
             posts = [
                 PostInput(
                     external_id=str(p["external_id"]),
@@ -423,17 +482,18 @@ def load_persisted_telegram_cache(settings: Settings) -> int:
                 )
                 for p in entry.get("posts", [])
             ]
-            statuses = [ChannelStatus.model_validate(s) for s in entry.get("statuses", [])]
-            _LIVE_CACHE[key] = _LiveCacheEntry(
-                fetched_at=now_mono - age,
-                synced_utc=synced_utc,
-                posts=posts,
-                statuses=statuses,
-            )
-            loaded += 1
-        return loaded
-    except (OSError, ValueError, KeyError):
-        return 0
+            status = ChannelStatus.model_validate(entry["status"])
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        age = max(0.0, (now_utc - synced_utc).total_seconds())
+        _remember_channel(
+            ref,
+            _LiveCacheEntry(
+                fetched_at=now_mono - age, synced_utc=synced_utc, posts=posts, status=status
+            ),
+        )
+        loaded += 1
+    return loaded
 
 
 def _month_number(word: str) -> int | None:
@@ -458,8 +518,12 @@ def _infer_year(day: int, month: int, explicit_year: str | None, ref_date: date)
     if candidate is None:
         return None
     # Если событие (например, «10 февраля») опубликовано в декабре, значит оно в следующем году.
-    if (candidate - ref_date).days < -45:
+    distance = (candidate - ref_date).days
+    if distance < -45:
         return ref_date.year + 1
+    # И наоборот: «20 декабря» в январском посте — это прошедший декабрь, а не будущий.
+    if distance > 270:
+        return ref_date.year - 1
     return ref_date.year
 
 
@@ -507,7 +571,21 @@ def parse_date_expression(
                 )
             return None, start, end, m.group(0)
 
-    # 2. Словесный диапазон: с 3 по 7 февраля / 23–24 октября
+    # 2а. Диапазон через границу месяца: с 19 декабря по 17 января
+    m = RE_WORD_CROSS_RANGE.search(text)
+    if m:
+        d1, word1, y1, d2, word2, y2 = m.groups()
+        month1, month2 = _month_number(word1), _month_number(word2)
+        if month1 and month2:
+            year = _infer_year(int(d1), month1, y1, ref_date)
+            start = _safe_date(year, month1, int(d1)) if year else None
+            if start:
+                end = _safe_date(int(y2) if y2 else start.year, month2, int(d2))
+                if end and end < start and not y2:
+                    end = _safe_date(start.year + 1, month2, int(d2))
+                return None, start, end, m.group(0).strip()
+
+    # 2б. Словесный диапазон: с 3 по 7 февраля / 23–24 октября
     m = RE_WORD_RANGE.search(text)
     if m:
         d1, d2, month_word, year_raw = m.groups()
@@ -542,7 +620,10 @@ def parse_date_expression(
     if m:
         d1, mo1, y1 = m.groups()
         day_i, month_i = int(d1), int(mo1)
-        if 1 <= day_i <= 31 and 1 <= month_i <= 12:
+        looks_like_date = bool(
+            y1 or RE_DATE_CUE.search(text) or RE_DATE_PREFIX.search(text[: m.start()])
+        )
+        if looks_like_date and 1 <= day_i <= 31 and 1 <= month_i <= 12:
             year = _infer_year(day_i, month_i, y1, ref_date)
             start = _safe_date(year, month_i, day_i) if year else None
             if start:
@@ -603,7 +684,8 @@ def _split_organizer_and_title(raw_title: str) -> tuple[str | None, str]:
     for open_q, close_q in (("«", "»"), ('"', '"')):
         idx = cleaned.find(open_q)
         end = cleaned.rfind(close_q)
-        if idx > 2 and end > idx + 3:
+        # Кавычки в середине фразы («цена ошибки: «Риски» в банке») названием не считаем.
+        if idx > 2 and end > idx + 3 and not re.search(r"\w", cleaned[end + 1 :]):
             prefix = cleaned[:idx].strip(" :—–-")
             quoted = cleaned[idx + 1 : end].strip()
             # Не отрываем кавычки, если префикс — тип события («Лекция», «Хакатон», «Курс»).
@@ -894,10 +976,19 @@ def _split_digest_blocks(lines: list[str]) -> list[tuple[int, int, str]]:
             return _split_with_sections(items)
 
     # Вариант 3: пункты «📌 ...» (дайджесты ФКН внеучебка и ЦНО ФКН)
+    pins = [i for i, text in non_empty if _is_bullet_line(text, "📌")]
+
+    def _pin_has_date(start: int) -> bool:
+        following = next((i for i in pins if i > start), len(lines))
+        block = "\n".join(lines[start + 1 : following])
+        return bool(RE_WORD_DATE.search(block) or RE_NUM_DATE.search(block))
+
+    # «Что посетить?» — подзаголовок, а «Экскурсия в Okko: что под капотом?» с датой ниже — событие.
     pin_items = [
         i
-        for i, text in non_empty
-        if _is_bullet_line(text, "📌") and not text.endswith(":") and not text.endswith("?")
+        for i in pins
+        if not lines[i].strip().endswith(":")
+        and (not lines[i].strip().endswith("?") or _pin_has_date(i))
     ]
     if len(pin_items) >= 2:
         return _split_with_sections(pin_items)
@@ -915,6 +1006,15 @@ def _normalize_title_key(title: str) -> str:
     return lowered[:90]
 
 
+def _headline_for_single_post(title: str, lines: list[str]) -> str:
+    """Если пост начинается с обычной фразы, берёт название из «курс «…»» ниже по тексту."""
+    is_sentence = title.endswith((".", "!", "…")) and len(title.split()) >= 7
+    if not is_sentence:
+        return title
+    named = RE_NAMED_EVENT.search("\n".join(lines))
+    return _clean_text(named.group(1)) if named else title
+
+
 def _build_event_from_block(
     post: PostInput,
     block_lines: list[str],
@@ -930,6 +1030,8 @@ def _build_event_from_block(
         return None
     title_raw = non_empty[0]
     organizer, title = _split_organizer_and_title(title_raw)
+    if not is_from_digest:
+        title = _headline_for_single_post(title, non_empty)
     if len(title) < 4:
         return None
     block_text = "\n".join(non_empty)
@@ -1041,13 +1143,15 @@ def extract_events_from_post(post: PostInput, zone: ZoneInfo) -> list[Recommende
             )
             if item is not None:
                 extracted.append(item)
+            if len(extracted) >= MAX_EVENTS_PER_POST:
+                break
         if extracted and (is_digest or len(extracted) >= 2):
             return extracted
 
     # Одиночный анонс лекции, курса, школы, хакатона или встречи.
     if PAST_RECAP_RE.search(post.text) and not ANNOUNCEMENT_SIGNAL_RE.search(post.text):
         return []
-    if not ANNOUNCEMENT_SIGNAL_RE.search(post.text):
+    if not ANNOUNCEMENT_SIGNAL_RE.search(post.text) or not SINGLE_EVENT_RE.search(post.text):
         return []
     single = _build_event_from_block(
         post,
@@ -1070,9 +1174,31 @@ def _event_day(event: RecommendedEvent, zone: ZoneInfo) -> date | None:
 
 
 def _clean_dedup_url(url: str | None) -> str | None:
+    """Убирает метки рассылок, но сохраняет параметры, различающие события (`?event=17`)."""
     if not url:
         return None
-    return url.split("?", 1)[0].rstrip("/").lower()
+    base, _, query = url.split("#", 1)[0].partition("?")
+    base = base.rstrip("/").lower()
+    if "://t.me/" in base:
+        return base
+    kept = sorted(
+        part
+        for part in query.split("&")
+        if part and not part.lower().startswith(("utm_", "fbclid", "yclid", "gclid", "from="))
+    )
+    return base + ("?" + "&".join(kept) if kept else "")
+
+
+def _same_day_or_unknown(a: RecommendedEvent, b: RecommendedEvent, zone: ZoneInfo) -> bool:
+    """Общая ссылка объединяет карточки, только если их даты не противоречат друг другу."""
+
+    def own_day(event: RecommendedEvent) -> date | None:
+        if event.starts_at is not None:
+            return event.starts_at.astimezone(zone).date()
+        return event.start_date
+
+    day_a, day_b = own_day(a), own_day(b)
+    return day_a is None or day_b is None or day_a == day_b
 
 
 def _title_stems(title: str) -> set[str]:
@@ -1086,7 +1212,7 @@ def deduplicate_events(events: list[RecommendedEvent], zone: ZoneInfo) -> list[R
     by_key: dict[tuple[str, str], RecommendedEvent] = {}
     by_details_url: dict[str, RecommendedEvent] = {}
     by_standalone_source: dict[str, RecommendedEvent] = {}
-    by_day: dict[str, list[RecommendedEvent]] = {}
+    by_day: dict[str, list[tuple[RecommendedEvent, set[str]]]] = {}
 
     for item in events:
         day = _event_day(item, zone)
@@ -1100,16 +1226,22 @@ def deduplicate_events(events: list[RecommendedEvent], zone: ZoneInfo) -> list[R
             existing = by_details_url.get(details_clean) or by_standalone_source.get(details_clean)
         if existing is None and not item.is_from_digest and source_clean:
             existing = by_details_url.get(source_clean)
+        if (
+            existing is not None
+            and existing is not by_key.get(key)
+            and not _same_day_or_unknown(existing, item, zone)
+        ):
+            existing = None
+        item_stems = _title_stems(item.title)
         if existing is None and day_str:
-            item_stems = _title_stems(item.title)
             if len(item_stems) >= 2:
-                for cand in by_day.get(day_str, ()):
+                for cand, cand_stems in by_day.get(day_str, ()):
                     if cand.source_url == item.source_url:
                         continue
-                    shared = item_stems & _title_stems(cand.title)
+                    shared = item_stems & cand_stems
                     if (
                         len(shared) >= 2
-                        and len(shared) / min(len(item_stems), len(_title_stems(cand.title))) >= 0.6
+                        and len(shared) / min(len(item_stems), len(cand_stems)) >= 0.6
                     ):
                         existing = cand
                         break
@@ -1117,7 +1249,7 @@ def deduplicate_events(events: list[RecommendedEvent], zone: ZoneInfo) -> list[R
         if existing is None:
             by_key[key] = item
             if day_str:
-                by_day.setdefault(day_str, []).append(item)
+                by_day.setdefault(day_str, []).append((item, item_stems))
             if details_clean:
                 by_details_url[details_clean] = item
             if not item.is_from_digest and source_clean:
@@ -1181,6 +1313,7 @@ def score_and_rank_events(
     include_past: bool = False,
 ) -> list[RecommendedEvent]:
     """Оценивает релевантность и срочность каждого курса/лекции с понятным объяснением."""
+    now = now.astimezone(zone)
     today = now.astimezone(zone).date()
     wanted_topics = {item.strip().lower() for item in (interests or []) if item.strip()}
     program_low = (program or "").lower()
@@ -1200,6 +1333,15 @@ def score_and_rank_events(
         if effective_end is not None and effective_end < today:
             if reg_day is None or reg_day < today:
                 is_past = True
+        # Лекция, начавшаяся два часа назад, уже закончилась: длительность в постах не пишут.
+        started = item.starts_at is not None and item.starts_at <= now
+        if (
+            started
+            and item.end_date is None
+            and item.category == "lecture"
+            and now - item.starts_at > timedelta(hours=2)
+        ):
+            is_past = True
         if is_past and not include_past:
             continue
 
@@ -1230,7 +1372,7 @@ def score_and_rank_events(
                 if item.starts_at
                 else "сегодня"
             )
-            reasons.append(f"Проходит {when}")
+            reasons.append(f"{'Началось' if started else 'Проходит'} {when}")
         elif days_left == 1:
             urgency = "soon"
             score += 26
@@ -1255,7 +1397,7 @@ def score_and_rank_events(
         else:
             urgency = "later"
             score += 7
-            if item.category == "course":
+            if item.category == "course" and (reg_day is None or reg_day >= today):
                 when_label = item.date_text or event_day.strftime("%d.%m")
                 reasons.append(f"Открыт набор на ближайший поток ({when_label})")
 
@@ -1278,6 +1420,13 @@ def score_and_rank_events(
             elif reg_days <= 14:
                 score += 8
                 reasons.append(f"Открыта регистрация ({item.registration_deadline_text})")
+
+        item.registration_closed = bool(
+            reg_day is not None and reg_day < today and event_day is not None and event_day > today
+        )
+        if item.registration_closed:
+            score -= 30
+            reasons.insert(0, f"Регистрация закрыта {reg_day.strftime('%d.%m')}")
 
         # 4. Совпадение с интересами студента.
         if wanted_topics:
@@ -1345,7 +1494,8 @@ async def _load_posts_from_db(
                 select(SourceDocument, DocumentVersion)
                 .join(DocumentVersion, SourceDocument.current_version_id == DocumentVersion.id)
                 .where(
-                    SourceDocument.source_id.in_(["telegram_channels", "telegram", "telegram_bot"]),
+                    # Личные чаты и чаты бота сюда не попадают: рекомендации видны всем.
+                    SourceDocument.source_id == "telegram_channels",
                     SourceDocument.is_active.is_(True),
                     DocumentVersion.attributes["published_at"].as_string() >= cutoff,
                 )
@@ -1366,6 +1516,7 @@ async def _load_posts_from_db(
         published_at = (
             datetime.fromisoformat(pub_raw).astimezone(UTC) if pub_raw else version.fetched_at
         )
+        synced_at = doc.last_seen_at
         raw_line_links = attrs.get("line_links") or {}
         line_links = {int(k): v for k, v in raw_line_links.items() if str(k).isdigit()}
         post = PostInput(
@@ -1381,9 +1532,11 @@ async def _load_posts_from_db(
         )
         posts.append(post)
         entry = by_channel.setdefault(
-            chat_id, {"title": title, "posts": 0, "last_post_at": published_at}
+            chat_id,
+            {"title": title, "posts": 0, "last_post_at": published_at, "synced_at": synced_at},
         )
         entry["posts"] += 1
+        entry["synced_at"] = max(entry["synced_at"], synced_at)
         if published_at > entry["last_post_at"]:
             entry["last_post_at"] = published_at
 
@@ -1395,6 +1548,7 @@ async def _load_posts_from_db(
             events_count=0,
             status="ok",
             last_post_at=meta["last_post_at"],
+            synced_at=meta["synced_at"],
         )
         for ch, meta in sorted(by_channel.items())
     ]
@@ -1410,78 +1564,90 @@ async def fetch_live_public_posts(
     client: httpx.AsyncClient | None = None,
 ) -> tuple[list[PostInput], list[ChannelStatus]]:
     """Читает открытые Telegram-каналы напрямую с t.me/s/<канал> с кешем по TTL."""
-    normalized = tuple(dict.fromkeys("@" + channel_name(ref).lower() for ref in channels))
+    normalized = list(dict.fromkeys("@" + channel_name(ref).lower() for ref in channels))
     if not normalized:
         return [], []
 
+    # Явное обновление тоже не чаще раза в минуту: иначе посетитель заставит сервер
+    # непрерывно опрашивать t.me и канал заблокирует его адрес.
     ttl = settings.telegram_recommendations_cache_seconds
-    cached = _LIVE_CACHE.get(normalized)
-    if (
-        not force_refresh
-        and client is None
-        and cached is not None
-        and ttl > 0
-        and (time.monotonic() - cached.fetched_at) < ttl
-    ):
-        return list(cached.posts), [s.model_copy() for s in cached.statuses]
+    max_age = min(ttl, MIN_REFRESH_SECONDS) if force_refresh else ttl
+    cached: dict[str, _LiveCacheEntry] = {}
+    if client is None:
+        now_mono = time.monotonic()
+        for ref in normalized:
+            entry = _LIVE_CACHE.get(ref)
+            if entry is not None and now_mono - entry.fetched_at < max_age:
+                cached[ref] = entry
+    missing = [ref for ref in normalized if ref not in cached]
 
-    async def _fetch_one(http: httpx.AsyncClient, ref: str):
+    async def _fetch_one(http: httpx.AsyncClient, ref: str) -> _LiveCacheEntry | str:
         try:
             records = await fetch_channel(http, ref, settings, now=now)
-            posts = [_record_to_post(r) for r in records]
-            title = posts[-1].channel_title if posts else ref
-            last_post = max((p.published_at for p in posts), default=None)
-            status = ChannelStatus(
+        except PublicChannelError as exc:
+            return exc.code
+        posts = [_record_to_post(r) for r in records]
+        synced_utc = clock.now(UTC)
+        return _LiveCacheEntry(
+            fetched_at=time.monotonic(),
+            synced_utc=synced_utc,
+            posts=posts,
+            status=ChannelStatus(
                 channel=ref,
-                title=title,
+                title=posts[-1].channel_title if posts else ref,
                 posts_count=len(posts),
                 events_count=0,
                 status="ok",
-                last_post_at=last_post,
-            )
-            return posts, status
-        except PublicChannelError as exc:
-            return [], ChannelStatus(
-                channel=ref,
-                title=ref,
-                posts_count=0,
-                events_count=0,
-                status="error",
-                error=exc.code,
-            )
+                last_post_at=max((p.published_at for p in posts), default=None),
+                synced_at=synced_utc,
+            ),
+        )
 
-    async def _run(http: httpx.AsyncClient):
-        return await asyncio.gather(*(_fetch_one(http, ref) for ref in normalized))
+    async def _run(http: httpx.AsyncClient) -> list[_LiveCacheEntry | str]:
+        return list(await asyncio.gather(*(_fetch_one(http, ref) for ref in missing)))
 
-    if client is not None:
-        results = await _run(client)
-    else:
+    fetched: list[_LiveCacheEntry | str] = []
+    if missing and client is not None:
+        fetched = await _run(client)
+    elif missing:
         async with httpx.AsyncClient(
             timeout=settings.telegram_request_timeout,
             follow_redirects=True,
             headers={"User-Agent": "HSEStudyAgent/0.1 (public channel reader)"},
         ) as http:
-            results = await _run(http)
+            fetched = await _run(http)
 
-    all_posts: list[PostInput] = []
-    statuses: list[ChannelStatus] = []
-    for ch_posts, status in results:
-        all_posts.extend(ch_posts)
-        statuses.append(status)
+    results: dict[str, tuple[list[PostInput], ChannelStatus]] = {
+        ref: (entry.posts, entry.status.model_copy()) for ref, entry in cached.items()
+    }
+    changed = False
+    for ref, outcome in zip(missing, fetched, strict=True):
+        if isinstance(outcome, _LiveCacheEntry):
+            results[ref] = (outcome.posts, outcome.status.model_copy())
+            if client is None and ttl > 0:
+                _remember_channel(ref, outcome)
+                changed = True
+            continue
+        # Канал не ответил: показываем его последний снимок и честно помечаем ошибку.
+        previous = _LIVE_CACHE.get(ref) if client is None else None
+        results[ref] = (
+            previous.posts if previous else [],
+            ChannelStatus(
+                channel=ref,
+                title=previous.status.title if previous else ref,
+                posts_count=len(previous.posts) if previous else 0,
+                events_count=0,
+                status="error",
+                error=outcome,
+                last_post_at=previous.status.last_post_at if previous else None,
+                synced_at=previous.synced_utc if previous else None,
+            ),
+        )
+    if changed:
+        await asyncio.to_thread(_save_telegram_cache_to_disk, settings)
 
-    if client is None and ttl > 0:
-        if all_posts or cached is None:
-            _LIVE_CACHE[normalized] = _LiveCacheEntry(
-                fetched_at=time.monotonic(),
-                synced_utc=clock.now(UTC),
-                posts=list(all_posts),
-                statuses=[s.model_copy() for s in statuses],
-            )
-            _save_telegram_cache_to_disk(settings)
-        elif cached is not None:
-            # Если сеть временно недоступна, сохраняем последний успешный снимок с диска.
-            return list(cached.posts), [s.model_copy() for s in cached.statuses]
-    return all_posts, statuses
+    all_posts = [post for ref in normalized for post in results[ref][0]]
+    return all_posts, [results[ref][1] for ref in normalized]
 
 
 def build_recommendations_from_posts(
@@ -1503,7 +1669,10 @@ def build_recommendations_from_posts(
     raw_events: list[RecommendedEvent] = []
     per_channel_counts: dict[str, int] = {}
     for post in posts:
-        extracted = extract_events_from_post(post, zone)
+        channel_total = per_channel_counts.get(post.channel_id.lower(), 0)
+        if channel_total >= MAX_EVENTS_PER_CHANNEL:
+            continue
+        extracted = extract_events_from_post(post, zone)[: MAX_EVENTS_PER_CHANNEL - channel_total]
         if extracted:
             raw_events.extend(extracted)
             per_channel_counts[post.channel_id.lower()] = per_channel_counts.get(
@@ -1597,7 +1766,7 @@ async def get_recommendations(
             try:
                 await sync_public_channels(database, settings)
             except Exception:
-                pass
+                logger.warning("Не удалось обновить публичные каналы Telegram", exc_info=True)
         try:
             posts, statuses = await _load_posts_from_db(database, settings)
             if posts:
@@ -1614,7 +1783,9 @@ async def get_recommendations(
         )
         source_mode = "live_channels"
 
-    return build_recommendations_from_posts(
+    # Разбор текста занимает процессор, поэтому не блокируем им остальные запросы.
+    return await asyncio.to_thread(
+        build_recommendations_from_posts,
         posts,
         statuses,
         settings=settings,
@@ -1650,6 +1821,7 @@ async def telegram_curriculum_tasks(
         return [], None
 
     ok_channels = [ch for ch in result.channels if ch.status == "ok"]
+    synced = [ch.synced_at for ch in result.channels if ch.synced_at is not None]
     source_view: Source | None = None
     if ok_channels:
         channel_names = ", ".join(ch.title for ch in ok_channels[:3])
@@ -1660,14 +1832,21 @@ async def telegram_curriculum_tasks(
             name="Telegram-каналы",
             description=f"{channel_names} ({result.total_extracted} акт. событий)",
             status="connected" if len(ok_channels) == len(result.channels) else "partial",
-            last_synced_at=result.generated_at,
+            last_synced_at=min(ch.synced_at or result.generated_at for ch in ok_channels),
+            error_message=(
+                None
+                if len(ok_channels) == len(result.channels)
+                else "Не ответили: "
+                + ", ".join(ch.title for ch in result.channels if ch.status != "ok")
+            ),
         )
     elif result.channels:
         source_view = Source(
             id="telegram_channels",
             name="Telegram-каналы",
             description=source_description("telegram_channels"),
-            status="error",
+            status="stale" if synced else "error",
+            last_synced_at=min(synced) if synced else None,
             error_message="Не удалось обновить публичные каналы Telegram.",
         )
 
@@ -1683,7 +1862,12 @@ async def telegram_curriculum_tasks(
         ev_day = _event_day(item, zone)
         reg_day = item.registration_deadline_date
         # 1. Лекция/семинар в ближайшие 4 дня.
-        if item.category == "lecture" and ev_day is not None and today <= ev_day <= horizon:
+        if (
+            item.category == "lecture"
+            and ev_day is not None
+            and today <= ev_day <= horizon
+            and not item.registration_closed
+        ):
             tasks.append(
                 Task(
                     id=f"tg:{item.id}",

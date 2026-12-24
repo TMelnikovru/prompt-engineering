@@ -161,7 +161,7 @@ def build_plan(
         if due is None:
             return (0, 3, midnight.timestamp(), task.id) if shift < 0 else (2, 0, 0, task.id)
         days = (due - today).days
-        if days < 0:
+        if days < 0 or (task.due_at is not None and task.due_at <= now):
             return (1, -days, 0, task.id)
         moment = task.due_at or datetime.combine(due, time.max, zone)
         return (0, 0 if days == 0 else max(days + shift, 0.5), moment.timestamp(), task.id)

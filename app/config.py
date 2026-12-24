@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     # Их открывает ключ владельца на сайте или запуск на своём компьютере.
     owner_token: SecretStr | None = Field(default=None, min_length=16, repr=False)
     local_owner: bool = False
+    # Адрес сайта для посетителей (https://...): нужен за прокси, где сам сервер видит http.
+    public_url: str | None = None
     timezone: str = "Europe/Moscow"
     database_url: SecretStr | None = Field(default=None, repr=False)
     db_pool_size: int = Field(default=5, ge=1, le=50)
@@ -185,11 +187,14 @@ class Settings(BaseSettings):
         "mail_web_url",
         "mail_oauth_base_url",
         "smartlms_base_url",
+        "public_url",
     )
     @classmethod
-    def valid_http_endpoint(cls, value: str) -> str:
+    def valid_http_endpoint(cls, value: str | None) -> str | None:
         from urllib.parse import urlsplit
 
+        if value is None:
+            return None
         url = urlsplit(value)
         if url.scheme not in {"http", "https"} or not url.hostname or url.username:
             raise ValueError("Укажите HTTP(S) URL без учётных данных")

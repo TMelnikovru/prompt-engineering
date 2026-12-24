@@ -13,6 +13,7 @@ import ipaddress
 import secrets
 import time
 from collections import OrderedDict, deque
+from urllib.parse import urlsplit
 
 from fastapi import Request
 from starlette.datastructures import MutableHeaders
@@ -74,6 +75,25 @@ def is_owner(request: Request) -> bool:
     if _valid_owner_cookie(settings, request.cookies.get(OWNER_COOKIE)):
         return True
     return settings.local_owner and _is_local_request(request)
+
+
+def site_url(request: Request) -> str:
+    """Адрес сайта для посетителя; за прокси он задаётся настройкой HSE_PUBLIC_URL."""
+    return request.app.state.settings.public_url or str(request.base_url).rstrip("/")
+
+
+def is_cross_site(request: Request) -> bool:
+    """Запрос на изменение отправила страница другого сайта (подделка запроса, CSRF)."""
+    if request.method in {"GET", "HEAD", "OPTIONS"}:
+        return False
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None:
+        return fetch_site not in {"same-origin", "none"}
+    origin = request.headers.get("origin")
+    if origin is None:
+        return False
+    known = {urlsplit(site_url(request)).netloc, request.headers.get("host", "")}
+    return urlsplit(origin).netloc not in known
 
 
 class RateLimiter:

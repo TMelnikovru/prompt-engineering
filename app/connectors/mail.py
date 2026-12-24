@@ -9,9 +9,11 @@ import asyncio
 import email
 import hashlib
 import imaplib
+import logging
 import re
 import ssl
 from datetime import UTC, datetime, timedelta
+from email.errors import HeaderParseError
 from email.header import decode_header, make_header
 from email.message import Message
 from email.utils import getaddresses, parseaddr, parsedate_to_datetime
@@ -24,6 +26,7 @@ from app.config import Settings
 from app.connectors.base import DocumentRecord
 from app.connectors.wiki import clean_html
 
+logger = logging.getLogger(__name__)
 MAX_BODY_CHARS = 60_000
 
 
@@ -48,8 +51,8 @@ def _header(value: str | None) -> str:
         return ""
     try:
         return str(make_header(decode_header(value))).strip()
-    except (UnicodeDecodeError, LookupError, ValueError):
-        return value.strip()
+    except (UnicodeDecodeError, LookupError, ValueError, HeaderParseError):
+        return str(value).strip()
 
 
 def _decode_part(part: Message) -> str:
@@ -104,8 +107,10 @@ def sender_allowed(address: str, allowed: list[str]) -> bool:
 def parse_message(raw: bytes, folder: str, settings: Settings, fetched_at: datetime):
     """Вернуть DocumentRecord или None, если отправитель не входит в разрешённые домены."""
     message = email.message_from_bytes(raw)
-    sender_name, sender = parseaddr(_header(message.get("From")))
-    sender = sender.lower()
+    # Адрес берём из исходного заголовка и только имя раскодируем: запятая в закодированном
+    # имени («Иванов, Иван») иначе ломает разбор адреса.
+    raw_name, sender = parseaddr(str(message.get("From") or ""))
+    sender_name, sender = _header(raw_name), sender.lower()
     if not sender_allowed(sender, settings.mail_allowed_sender_domains):
         return None
     subject = _header(message.get("Subject")) or "Без темы"
@@ -253,7 +258,13 @@ class MailConnector:
                         if status != "OK" or not isinstance(raw, bytes):
                             batch.errors.append({"folder": folder, "code": "mail_fetch_failed"})
                             continue
-                        record = parse_message(raw, folder, s, fetched_at)
+                        try:
+                            record = parse_message(raw, folder, s, fetched_at)
+                        except Exception:
+                            # Одно испорченное письмо не должно останавливать всю почту.
+                            logger.warning("Письмо не разобрано, пропускаем", exc_info=True)
+                            batch.errors.append({"folder": folder, "code": "mail_parse_failed"})
+                            continue
                         if record is None:
                             batch.skipped += 1
                         elif record.external_id not in seen:

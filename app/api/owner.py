@@ -11,8 +11,10 @@ from app.security import (
     OWNER_COOKIE,
     OWNER_SESSION_SECONDS,
     allow_request,
+    is_cross_site,
     is_owner,
     issue_owner_cookie,
+    site_url,
     valid_owner_token,
 )
 
@@ -32,6 +34,8 @@ class OwnerLogin(BaseModel):
 
 def owner_required(request: Request):
     """Ответ с отказом или None, если запрос пришёл от владельца."""
+    if is_cross_site(request):
+        return error(403, "cross_site_request", "Запрос пришёл с другого сайта.")
     if is_owner(request):
         return None
     return error(401, "owner_required", "Это личные данные владельца. Войди по ключу владельца.")
@@ -64,7 +68,7 @@ def login(request: Request, response: Response, body: OwnerLogin) -> Any:
         issue_owner_cookie(settings),
         max_age=OWNER_SESSION_SECONDS,
         httponly=True,
-        secure=request.url.scheme == "https",
+        secure=site_url(request).startswith("https://"),
         # Lax, а не Strict: иначе возврат с входа Google приходит без cookie.
         samesite="lax",
         path="/",

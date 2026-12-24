@@ -20,6 +20,7 @@ from app.ingest import stage_error
 from app.runtime import run as run_async
 from app.services.ingestion import SyncBusy
 from app.services.telegram_bot import (
+    UNREACHABLE,
     load_state,
     process_updates,
     save_state,
@@ -84,10 +85,18 @@ async def worker(database: Database, settings: Settings) -> None:
         if settings.telegram_bot_token is not None:
             try:
                 async with BotApi(settings) as api:
-                    cycle["updates"] = await process_updates(database, settings, api, timeout=25)
-                    if time.monotonic() - last_reminders >= REMINDER_EVERY:
-                        cycle["reminders"] = await send_reminders(database, settings, api)
+                    # Напоминания идут первыми: сбой разбора сообщений не должен их задержать.
+                    if not last_reminders or time.monotonic() - last_reminders >= REMINDER_EVERY:
+                        try:
+                            cycle["reminders"] = await send_reminders(database, settings, api)
+                        except BotError as exc:
+                            # Владелец заблокировал бота: команды читаем дальше, чтобы он мог
+                            # вернуться через /start.
+                            if exc.code not in UNREACHABLE:
+                                raise
+                            cycle["reminders"] = {"error": exc.code}
                         last_reminders = time.monotonic()
+                    cycle["updates"] = await process_updates(database, settings, api, timeout=25)
                 failures = 0
             except BotError as exc:
                 failures += 1

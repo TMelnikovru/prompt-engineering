@@ -34,24 +34,30 @@ ROOT = Path(__file__).resolve().parent.parent
 
 async def _local_auto_refresh_loop(database: Database | None, settings: Settings) -> None:
     """Фоново обновляет публичные Telegram-каналы и сохранённые профили Вики ФКН."""
+
+    async def telegram_channels() -> None:
+        if settings.telegram_public_channels and settings.telegram_recommendations_live_fallback:
+            await fetch_live_public_posts(
+                list(settings.telegram_public_channels), settings, force_refresh=True
+            )
+
+    async def wiki_profiles() -> None:
+        await refresh_persisted_wiki_profiles(database, settings)
+
+    async def classroom() -> None:
+        if load_classroom_tokens(settings) is not None:
+            await sync_google_classroom(settings)
+
     await asyncio.sleep(5)
     while True:
-        try:
-            if (
-                settings.telegram_public_channels
-                and settings.telegram_recommendations_live_fallback
-            ):
-                await fetch_live_public_posts(
-                    list(settings.telegram_public_channels), settings, force_refresh=True
-                )
-            await refresh_persisted_wiki_profiles(database, settings)
-            if load_classroom_tokens(settings) is not None:
-                await sync_google_classroom(settings)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            # Сбой одного прохода не останавливает фоновые обновления, но должен быть виден.
-            logger.exception("Фоновое обновление не выполнено")
+        # Источники независимы: сбой одного не отменяет обновление остальных.
+        for refresh in (telegram_channels, wiki_profiles, classroom):
+            try:
+                await refresh()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Фоновое обновление не выполнено: %s", refresh.__name__)
         await asyncio.sleep(settings.local_refresh_interval_seconds)
 
 

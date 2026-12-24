@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.schemas import ApiError, ApiErrorDetail
 from app.connectors.telegram_public import PublicChannelError, channel_name
+from app.security import allow_request
 from app.services.recommendations import (
     EventCategory,
     RecommendationsResponse,
@@ -16,6 +17,7 @@ from app.services.recommendations import (
 router = APIRouter(prefix="/api/v1", tags=["recommendations"])
 
 MAX_CUSTOM_CHANNELS = 12
+REFRESH_WINDOW_SECONDS = 600
 
 
 def _parse_channels(raw: str) -> list[str] | None:
@@ -25,6 +27,31 @@ def _parse_channels(raw: str) -> list[str] | None:
     if len(parts) > MAX_CUSTOM_CHANNELS:
         raise PublicChannelError("telegram_too_many_channels")
     return list(dict.fromkeys("@" + channel_name(item).lower() for item in parts))
+
+
+def _too_many_channels(request: Request, channels: list[str] | None) -> JSONResponse | None:
+    """Свой список каналов заставляет сервер читать новые страницы, поэтому ограничен."""
+    if channels is None or allow_request(
+        request, "custom-channels", limit=20, seconds=REFRESH_WINDOW_SECONDS
+    ):
+        return None
+    return JSONResponse(
+        status_code=429,
+        content=ApiError(
+            error=ApiErrorDetail(
+                code="too_many_requests",
+                message="Слишком много запросов к каналам. Попробуй через несколько минут.",
+                retryable=True,
+            )
+        ).model_dump(),
+    )
+
+
+def _may_refresh(request: Request) -> bool:
+    """Сверх лимита отдаём уже собранное, а не ошибку."""
+    return allow_request(
+        request, "recommendations-refresh", limit=6, seconds=REFRESH_WINDOW_SECONDS
+    )
 
 
 def _parse_interests(raw: str) -> list[str]:
@@ -67,6 +94,8 @@ async def recommendations(
                 )
             ).model_dump(),
         )
+    if limited := _too_many_channels(request, parsed_channels):
+        return limited
     return await get_recommendations(
         request.app.state.database,
         request.app.state.settings,
@@ -76,7 +105,7 @@ async def recommendations(
         category=category,
         days_ahead=days_ahead,
         include_past=include_past,
-        force_refresh=refresh,
+        force_refresh=refresh and _may_refresh(request),
     )
 
 
@@ -109,6 +138,8 @@ async def refresh_recommendations(
                 )
             ).model_dump(),
         )
+    if limited := _too_many_channels(request, parsed_channels):
+        return limited
     return await get_recommendations(
         request.app.state.database,
         request.app.state.settings,
@@ -118,5 +149,5 @@ async def refresh_recommendations(
         category=category,
         days_ahead=days_ahead,
         include_past=include_past,
-        force_refresh=True,
+        force_refresh=_may_refresh(request),
     )

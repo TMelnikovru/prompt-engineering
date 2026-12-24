@@ -5,6 +5,7 @@
 повторяет уже отправленные напоминания.
 """
 
+import logging
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -14,7 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app import clock
 from app.api.schemas import Task
 from app.config import Settings
-from app.connectors.telegram_bot import BotApi, message_record
+from app.connectors.telegram_bot import BotApi, BotError, message_record
 from app.connectors.telegram_public import PublicChannelError, channel_name, fetch_channel
 from app.db.models import IngestionSource
 from app.db.session import Database
@@ -23,6 +24,7 @@ from app.services.ingestion import store_page
 from app.services.personal_sync import Batch, sync_personal_source
 from app.services.planner import PlanPreferences, build_plan
 
+logger = logging.getLogger(__name__)
 BOT_SOURCE = "telegram_bot"
 
 
@@ -168,6 +170,22 @@ async def events_message(database: Database, settings: Settings, now: datetime) 
     return "\n".join(lines)
 
 
+# Получатель недоступен навсегда: заблокировал бота или удалил чат. Повтор не поможет.
+UNREACHABLE = {"telegram_bot_http_400", "telegram_bot_http_403"}
+
+
+async def reply(api: BotApi, chat_id: int, text: str) -> bool:
+    """Отвечает в личный чат; недоступный собеседник не останавливает очередь обновлений."""
+    try:
+        await api.send_message(chat_id, text)
+    except BotError as exc:
+        if exc.code not in UNREACHABLE:
+            raise
+        logger.info("Ответ не доставлен: %s", exc.code)
+        return False
+    return True
+
+
 async def process_updates(
     database: Database, settings: Settings, api: BotApi, timeout: int
 ) -> dict:
@@ -190,12 +208,13 @@ async def process_updates(
             text = (message.get("text") or "").strip()
             chat_id = message["chat"]["id"]
             if not is_owner(message, settings):
-                await api.send_message(
-                    chat_id, "Это личный бот учебного агента. Он отвечает только владельцу."
+                await reply(
+                    api, chat_id, "Это личный бот учебного агента. Он отвечает только владельцу."
                 )
             elif text.startswith("/start"):
                 state["owner_chat_id"] = chat_id
-                await api.send_message(
+                await reply(
+                    api,
                     chat_id,
                     "Готово: напоминания о сроках будут приходить сюда. "
                     "Команды: /plan — план на сегодня, "
@@ -203,12 +222,13 @@ async def process_updates(
                 )
             elif text.startswith("/plan"):
                 now = clock.now(ZoneInfo(settings.timezone))
-                await api.send_message(chat_id, await plan_message(database, settings, now))
+                await reply(api, chat_id, await plan_message(database, settings, now))
             elif text.startswith(("/events", "/courses", "/lectures")):
                 now = clock.now(ZoneInfo(settings.timezone))
-                await api.send_message(chat_id, await events_message(database, settings, now))
+                await reply(api, chat_id, await events_message(database, settings, now))
             else:
-                await api.send_message(
+                await reply(
+                    api,
                     chat_id,
                     "Команды: /plan — план на сегодня, /events — ближайшие лекции и курсы ФКН.",
                 )
