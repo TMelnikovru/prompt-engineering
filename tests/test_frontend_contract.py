@@ -82,7 +82,8 @@ def test_frontend_handles_every_source_status_from_the_api_contract():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js проверяет JS-контракт в CI")
 def test_summary_keeps_fake_data_isolated_and_discards_previous_profile_responses():
-    with TestClient(create_app(Settings(_env_file=None, demo_mode=False))) as api:
+    settings = Settings(_env_file=None, demo_mode=False, fake_data_enabled=True)
+    with TestClient(create_app(settings)) as api:
         original = api.get("/api/v1/dashboard?data_source=fake").json()
         completed = original["tasks"][0]["id"]
         updated = api.get(

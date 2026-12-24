@@ -1,22 +1,62 @@
 import json
 import os
-import queue
+import select
 import shutil
 import subprocess
-import threading
+import sys
 from pathlib import Path
 
 import pytest
 
+from app.db.url import postgresql_url
 
-def first_line(stream, timeout):
-    """Ждёт строку в потоке: select() в Windows не работает с pipe."""
-    lines = queue.Queue()
-    threading.Thread(target=lambda: lines.put(stream.readline()), daemon=True).start()
+if sys.platform == "win32":
+    import asyncio
+
+    # Асинхронный psycopg не работает с ProactorEventLoop, который Windows даёт по умолчанию.
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+
+def first_line(process, timeout: float) -> str:
+    """Первая строка stdout с таймаутом. select() на Windows не работает с каналами."""
+    if sys.platform != "win32":
+        ready, _, _ = select.select([process.stdout], [], [], timeout)
+        assert ready, "Mock server did not start"
+        return process.stdout.readline()
+    import queue
+    import threading
+
+    lines: queue.Queue[str] = queue.Queue()
+    threading.Thread(target=lambda: lines.put(process.stdout.readline()), daemon=True).start()
     try:
         return lines.get(timeout=timeout)
     except queue.Empty:
-        pytest.fail(f"Mock server did not start in {timeout} seconds")
+        raise AssertionError("Mock server did not start") from None
+
+
+@pytest.fixture(autouse=True)
+def isolate_local_persistence(monkeypatch):
+    """Тесты не читают и не перезаписывают локальный кеш .local_data и не запускают фоновый цикл."""
+    monkeypatch.setenv("HSE_LOCAL_PERSISTENCE", "false")
+    monkeypatch.setenv("HSE_LOCAL_AUTO_REFRESH", "false")
+
+
+@pytest.fixture
+def ingestion_url():
+    value = os.getenv("HSE_TEST_DATABASE_URL")
+    if not value:
+        pytest.skip("Нужна отдельная PostgreSQL БД через HSE_TEST_DATABASE_URL")
+    if not postgresql_url(value).database.endswith("_test"):
+        pytest.fail("Разрешена только отдельная БД с суффиксом _test")
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        env={**os.environ, "HSE_DATABASE_URL": value},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return value
 
 
 @pytest.fixture
@@ -37,7 +77,7 @@ def upstreams():
                 text=True,
             )
             processes.append(process)
-            line = first_line(process.stdout, timeout=5)
+            line = first_line(process, timeout=5)
             assert line, "Mock server exited before listening"
             port = json.loads(line)["port"]
             urls[name] = f"http://127.0.0.1:{port}"

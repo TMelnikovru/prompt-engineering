@@ -17,10 +17,8 @@ def test_login_collects_dsba_selection_without_manual_connection_form():
         assert html.body["data-demo-mode"] == "false"
         login = html.select_one("#signup-form")
         assert login.select_one('input[name="name"]')
-        assert {o["value"] for o in login.select('select[name="data_source"] option')} == {
-            "fake",
-            "live",
-        }
+        assert html.body["data-fake-enabled"] == "false"
+        assert {o["value"] for o in login.select('select[name="data_source"] option')} == {"live"}
         for name in ("program", "year", "group", "sub"):
             assert login.select_one(f'select[name="{name}"]'), name
         assert login.select_one("#signup-subject-options")
@@ -30,6 +28,18 @@ def test_login_collects_dsba_selection_without_manual_connection_form():
         assert not html.select_one("#dsba-connection")
     with TestClient(create_app(Settings(_env_file=None, demo_mode=True))) as api:
         assert 'data-demo-mode="true"' in api.get("/").text
+    with TestClient(create_app(Settings(_env_file=None, fake_data_enabled=True))) as api:
+        html = BeautifulSoup(api.get("/").text, "html.parser")
+        options = html.select('#signup-form select[name="data_source"] option')
+        assert {o["value"] for o in options} == {"fake", "live"}
+
+
+def test_fake_data_is_unavailable_when_disabled():
+    with TestClient(create_app(Settings(_env_file=None))) as api:
+        response = api.get("/api/v1/dashboard?data_source=fake")
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "fake_data_disabled"
+        assert api.get("/demo/materials/anything").status_code == 404
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js нужен для JS-проверок в CI")
@@ -76,12 +86,17 @@ def test_profile_migration_and_catalog_boundaries():
       const selection = {program:'dsba', year:1, group:'261', sub:'', subjects:[]};
       const old = {name:'Тестовый Студент', group:'261'};
       const choice = {source_id:'dsba:' + 'a'.repeat(32), selection};
-      assert.equal(selectedDataSource(null, null), 'fake');
-      assert.equal(completeProfile({name:old.name, data_source:'fake'}, null), true);
-      assert.equal(completeProfile({name:'Однослово', data_source:'fake'}, null), false);
+      assert.equal(selectedDataSource(null, null, true), 'fake');
+      assert.equal(completeProfile({name:old.name, data_source:'fake'}, null, true), true);
+      assert.equal(completeProfile({name:'Однослово', data_source:'fake'}, null, true), false);
+      // Disabled fake data: old fake profiles must pick a real group again.
+      assert.equal(selectedDataSource(null, null), 'live');
+      assert.equal(completeProfile({name:old.name, data_source:'fake'}, null), false);
+      assert.equal(selectedDataSource({name:old.name, data_source:'fake'}, null), 'live');
       assert.equal(selectedDataSource(old, choice), 'live');
       const fakeWithSavedDsba = {name:old.name, data_source:'fake', dsba:choice};
-      assert.equal(selectedDataSource(fakeWithSavedDsba, choice), 'fake');
+      assert.equal(selectedDataSource(fakeWithSavedDsba, choice, true), 'fake');
+      assert.equal(selectedDataSource(fakeWithSavedDsba, choice), 'live');
       assert.deepEqual(savedSelection(fakeWithSavedDsba, null), choice);
       assert.equal(completeProfile(old, null), false); // legacy name/group need DSBA choices
       assert.equal(completeProfile(old, savedSelection(old, choice)), true);

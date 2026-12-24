@@ -1,13 +1,26 @@
-import { fetchDashboard, fetchSummary } from "./api.js";
+import {
+  disconnectGoogleClassroom,
+  dismissWatcherItem,
+  fetchClassroomStatus,
+  fetchDashboard,
+  fetchSummary,
+  fetchWatcherStatus,
+  restoreWatcherItem,
+  scanTelegramWatcher,
+  syncGoogleClassroom,
+  testAnalyzeTelegramMessage,
+} from "./api.js";
 import { sourceStatusLabel, sourceNeedsAttention } from "./source-status.js";
 import { savedDsbaSelection, savedDataSource, setupDsba } from "./dsba.js";
 import { createSummaryLoader } from "./summary.js";
+import { createRecommendationsController } from "./recommendations.js";
+import { createTimetableController } from "./timetable.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const STORE = "hse-agent:";
-const MAIN_VIEWS = ["today", "tasks", "materials", "summary", "grades", "fkn", "settings", "sources", "account"];
+const MAIN_VIEWS = ["today", "timetable", "recommendations", "tasks", "telegram", "materials", "summary", "grades", "fkn", "settings", "sources", "account"];
 const priorityLabels = { high: "высокий", medium: "средний", low: "низкий" };
 
 const state = {
@@ -23,6 +36,7 @@ const state = {
   changes: load("changes", {}),
   fresh: new Set(),
   done: new Set(load("done", [])),
+  hidden: new Set(load("hidden", [])),
   overrides: load("overrides", {}),
   settings: load("settings", null),
 };
@@ -302,9 +316,24 @@ function weekdayIn(day) {
 
 function materialList(task) {
   const list = node("ul", "material-list");
-  for (const title of task.materials) {
+  const knownByUrl = new Map(
+    (state.dashboard?.materials || [])
+      .map((m) => [cleanMaterialUrl(m.url), m.title])
+      .filter(([u]) => Boolean(u))
+  );
+  for (const raw of task.materials) {
     const item = node("li", "material");
-    item.append(icon("doc"), document.createTextNode(title));
+    const normUrl = cleanMaterialUrl(raw);
+    if (normUrl) {
+      const label = knownByUrl.get(normUrl) || readableTitleForUrl(raw, task);
+      const link = node("a", "", label);
+      link.href = raw;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      item.append(icon("doc"), link);
+    } else {
+      item.append(icon("doc"), document.createTextNode(raw));
+    }
     list.append(item);
   }
   return list;
@@ -336,6 +365,7 @@ function renderPlan() {
 
     const card = node("div", "plan-card");
     const course = node("span", "plan-course", task ? task.course + ", " + dueShort(task) : "");
+    if (task?.watcher_item_id) course.append(node("span", "tg-chip", "Из Telegram"));
     if (task && changeFor(task)) course.append(node("span", "changed-chip", "срок перенесён"));
     if (task && isDone(task)) course.append(node("span", "chip chip-done", "готово"));
     card.append(course, node("strong", "plan-title", task?.title || "Учебная задача"));
@@ -408,6 +438,7 @@ function renderDeadlines() {
     if (due.kind === "unknown") note = ", срок не указан";
     const meta = node("span", "", task.course + note);
     if (changeFor(task)) meta.prepend(node("span", "changed-chip", "перенесён"), document.createTextNode(" "));
+    if (task.watcher_item_id) meta.prepend(node("span", "tg-chip", "Из Telegram"), document.createTextNode(" "));
     copy.append(node("strong", "", task.title), meta);
     if (task.evidence[0]) copy.append(node("span", "deadline-source", sourceName(task.evidence[0].source_id)));
     item.append(dateTile(task), copy);
@@ -574,6 +605,15 @@ function taskCard(task) {
   const tone = isDone(task) ? "" : offset === 0 ? " chip-today" : offset < 0 && offset !== null ? " chip-overdue" : "";
   const dueChip = node("span", "chip" + tone, deadlineText(task));
   meta.append(dueChip);
+  if (task.watcher_item_id) {
+    meta.append(
+      node(
+        "span",
+        "tg-chip",
+        task.watcher_action === "update_deadline" ? "Из Telegram · перенос" : "Из Telegram",
+      ),
+    );
+  }
   if (changeFor(task)) meta.append(node("span", "changed-chip", "срок перенесён"));
   const minutes = minutesFor(task);
   if (minutes) meta.append(node("span", "chip", "≈ " + minutes + " мин"));
@@ -606,6 +646,37 @@ function taskCard(task) {
     link.prepend(icon("external"));
     actions.append(link);
   }
+  if (task.watcher_item_id) {
+    const revert = node(
+      "button",
+      "button button-ghost",
+      task.watcher_action === "update_deadline" ? "Отменить перенос" : "Скрыть из Telegram",
+    );
+    revert.type = "button";
+    revert.addEventListener("click", async () => {
+      revert.disabled = true;
+      try {
+        await dismissWatcherItem(task.watcher_item_id);
+        toast(
+          task.watcher_action === "update_deadline"
+            ? "Перенос срока отменён"
+            : "Задание из Telegram скрыто",
+          "План дня пересчитывается. Вернуть можно во вкладке «Telegram».",
+        );
+        await loadDashboard();
+        loadWatcherPanel();
+      } catch (err) {
+        revert.disabled = false;
+        toast("Не удалось отменить", err.message, "error");
+      }
+    });
+    actions.append(revert);
+  } else if (state.dataSource !== "fake") {
+    const hideBtn = node("button", "button button-ghost", "Скрыть");
+    hideBtn.type = "button";
+    hideBtn.addEventListener("click", () => hideTask(task));
+    actions.append(hideBtn);
+  }
   if (task.status !== "done" || state.done.has(task.id)) {
     const done = node("button", "button button-primary", state.done.has(task.id) ? "Вернуть в работу" : "Готово");
     done.type = "button";
@@ -618,16 +689,22 @@ function taskCard(task) {
   return item;
 }
 
+function hideTask(task) {
+  state.hidden.add(task.id);
+  save("hidden", [...state.hidden]);
+  toast("Задание скрыто", "«" + task.title + "» убрано из списка и плана. Вернуть можно в «Заданиях».");
+  loadDashboard();
+}
+
 function toggleDone(task) {
   const wasDone = state.done.has(task.id);
   if (wasDone) state.done.delete(task.id);
   else state.done.add(task.id);
   save("done", [...state.done]);
-  toast(wasDone ? "Задание снова в работе" : "Задание готово", state.dataSource === "fake"
-    ? "Отметка сохранена в браузере. Пример плана пересчитывается."
-    : "Отметку запомнил этот браузер. Сервер узнает о ней вместе с API заданий.");
+  toast(wasDone ? "Задание снова в работе" : "Задание готово",
+    "Отметка сохранена в браузере. План дня пересчитывается.");
   renderAll();
-  if (state.dataSource === "fake") loadDashboard();
+  loadDashboard();
 }
 
 function renderCourses() {
@@ -664,22 +741,67 @@ function renderTasks() {
   $("#tasks-empty-text").textContent = tasks.length
     ? "Для этого фильтра заданий нет."
     : "Агент покажет их после первых сообщений из источников.";
+  const restoreBtn = $("#tasks-restore-hidden");
+  restoreBtn.hidden = state.hidden.size === 0 || state.dataSource === "fake";
+  if (!restoreBtn.hidden) {
+    restoreBtn.textContent = "Показать скрытые (" + state.hidden.size + ")";
+  }
 }
 
 /* ---------- Материалы: библиотека выбранной группы и ссылки из заданий ---------- */
+function cleanMaterialUrl(value) {
+  if (!value || !/^https?:\/\//i.test(value)) return "";
+  return value.trim().replace(/\/+$/, "");
+}
+
+function readableTitleForUrl(url, task) {
+  const baseTitle = (task?.title || "")
+    .replace(/^(?:Лекция \/ семинар|Курс \/ программа|Хакатон \/ воркшоп|Регистрация):\s*/i, "")
+    .trim();
+  if (baseTitle) return baseTitle;
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
 function collectMaterials() {
   const { tasks, plan } = state.dashboard;
   const planned = new Set(plan.blocks.map((block) => block.task_id));
   const byKey = new Map();
+  const byUrl = new Map();
   for (const material of state.dashboard.materials || []) {
-    byKey.set(material.course + "::" + material.title, { ...material, tasks: [], today: false });
+    const entry = { ...material, tasks: [], today: false };
+    byKey.set(material.course + "::" + material.title, entry);
+    const normUrl = cleanMaterialUrl(material.url);
+    if (normUrl) byUrl.set(normUrl, entry);
   }
   for (const task of tasks) {
-    for (const title of task.materials) {
-      const key = task.course + "::" + title;
-      if (!byKey.has(key)) byKey.set(key, { title, course: task.course, tasks: [], today: false });
-      const entry = byKey.get(key);
-      entry.tasks.push(task);
+    const fromTelegram = task.evidence?.some((e) => e.source_id === "telegram_channels");
+    const groupCourse = fromTelegram ? "Лекции и события из Telegram" : task.course;
+    for (const raw of task.materials) {
+      const normUrl = cleanMaterialUrl(raw);
+      let entry = normUrl ? byUrl.get(normUrl) : null;
+      if (!entry) {
+        const displayTitle = normUrl ? readableTitleForUrl(raw, task) : raw;
+        const key = groupCourse + "::" + displayTitle;
+        if (!byKey.has(key)) {
+          const created = {
+            title: displayTitle,
+            url: normUrl ? raw : undefined,
+            course: groupCourse,
+            source_id: fromTelegram ? "telegram_channels" : undefined,
+            tasks: [],
+            today: false,
+          };
+          byKey.set(key, created);
+          if (normUrl) byUrl.set(normUrl, created);
+        }
+        entry = byKey.get(key);
+      }
+      if (!entry.tasks.some((t) => t.id === task.id)) entry.tasks.push(task);
       if (!isDone(task) && (planned.has(task.id) || isToday(task))) entry.today = true;
     }
   }
@@ -904,12 +1026,487 @@ function renderSources() {
   $("#nav-source-alert").hidden = !alert;
 }
 
+const watcherActionLabels = {
+  add_task: "Новое задание",
+  update_deadline: "Перенос срока",
+  cancel_task: "Отмена",
+  add_material: "Материал",
+};
+
+function renderWatcherPanel(data) {
+  const badges = $("#watcher-badges");
+  const setup = $("#watcher-setup");
+  const errorBox = $("#watcher-error");
+  const list = $("#watcher-items-list");
+  const empty = $("#watcher-items-empty");
+
+  const chips = [];
+  chips.push(node(
+    "span",
+    "chip",
+    data.telegram_authorized
+      ? "Telegram: аккаунт подключён"
+      : data.telegram_configured
+        ? "Telegram: нужен вход в терминале"
+        : "Telegram: не задан API ID/Hash",
+  ));
+  chips.push(node(
+    "span",
+    "chip",
+    data.gemini_configured
+      ? "ИИ: " + data.gemini_model
+      : "ИИ: локальный префильтр (без GEMINI_API_KEY)",
+  ));
+  const scopeLabel = data.all_groups
+    ? "Охват: все группы и каналы"
+    : data.folder
+      ? "Папка: «" + data.folder + "»"
+      : data.extra_chats?.length
+        ? "Чатов: " + data.extra_chats.length
+        : "Папка не задана";
+  chips.push(node("span", "chip", scopeLabel));
+  if (data.watched_chats?.length) {
+    chips.push(node("span", "chip", "Отслеживается чатов: " + data.watched_chats.length));
+  }
+  if (data.last_run_at) {
+    chips.push(node("span", "chip", "Проверка: " + moment(data.last_run_at)));
+  }
+  badges.replaceChildren(...chips);
+
+  errorBox.hidden = !data.last_error;
+  errorBox.textContent = data.last_error || "";
+
+  const setupLines = [];
+  if (!data.telegram_configured) {
+    setupLines.push("1. Добавь HSE_TELEGRAM_API_ID и HSE_TELEGRAM_API_HASH в .env (получить на my.telegram.org/apps).");
+  }
+  if (!data.telegram_authorized) {
+    setupLines.push("2. Авторизуй сессию один раз: python -m app.telegram_cli login");
+  }
+  if (!data.scope_configured) {
+    setupLines.push("3. Укажи папку в .env: HSE_TELEGRAM_FOLDER=ВШЭ (или HSE_TELEGRAM_WATCHER_ALL_GROUPS=true).");
+  }
+  if (!data.gemini_configured) {
+    setupLines.push("4. Добавь GEMINI_API_KEY в .env (ключ с aistudio.google.com/apikey) для точного ИИ-разбора сообщений.");
+  }
+  setup.hidden = setupLines.length === 0;
+  if (setupLines.length) {
+    setup.replaceChildren(...setupLines.map((line) => node("p", "", line)));
+  }
+
+  const allItems = [
+    ...(data.applied_items || []),
+    ...(data.dismissed_items || []),
+  ];
+  const activeCount = data.applied_items?.length || 0;
+  $("#nav-tg-count").textContent = activeCount ? String(activeCount) : "";
+  $("#watcher-items-heading").textContent =
+    "Находки из Telegram (" + activeCount + " активно)";
+  empty.hidden = allItems.length > 0;
+
+  list.replaceChildren(...allItems.map((item) => {
+    const li = node("li", "watcher-item" + (item.status === "dismissed" ? " is-dismissed" : ""));
+    const main = node("div", "watcher-item-main");
+    const head = node("div", "watcher-item-head");
+    head.append(
+      node("span", "tg-chip", watcherActionLabels[item.action] || item.action),
+      node("strong", "", item.course + " · " + item.title),
+    );
+    if (item.due_at || item.due_date) {
+      head.append(node("span", "chip", signatureText(item.due_at || item.due_date)));
+    }
+    if (item.status === "dismissed") {
+      head.append(node("span", "chip", "отменено"));
+    }
+    main.append(head);
+    if (item.reason) main.append(node("p", "watcher-item-quote", item.reason));
+    main.append(node("p", "watcher-item-quote", "«" + item.evidence_quote + "» — " + item.chat_name));
+
+    const actions = node("div", "watcher-item-actions");
+    if (item.message_url) {
+      const link = node("a", "button button-ghost rec-btn-sm", "Сообщение");
+      link.href = item.message_url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      actions.append(link);
+    }
+    const toggle = node(
+      "button",
+      "button button-ghost rec-btn-sm",
+      item.status === "applied" ? "Отменить" : "Вернуть",
+    );
+    toggle.type = "button";
+    toggle.addEventListener("click", async () => {
+      toggle.disabled = true;
+      try {
+        if (item.status === "applied") {
+          await dismissWatcherItem(item.id);
+          toast("Изменение отменено", item.title);
+        } else {
+          await restoreWatcherItem(item.id);
+          toast("Изменение возвращено в ВАСЮ", item.title);
+        }
+        await loadDashboard();
+        await loadWatcherPanel();
+      } catch (err) {
+        toggle.disabled = false;
+        toast("Ошибка", err.message, "error");
+      }
+    });
+    actions.append(toggle);
+    li.append(main, actions);
+    return li;
+  }));
+}
+
+async function loadWatcherPanel() {
+  try {
+    const data = await fetchWatcherStatus();
+    renderWatcherPanel(data);
+  } catch (err) {
+    $("#watcher-error").hidden = false;
+    $("#watcher-error").textContent = err.message;
+  }
+}
+
+$("#watcher-scan-button").addEventListener("click", async () => {
+  const button = $("#watcher-scan-button");
+  button.disabled = true;
+  button.classList.add("is-loading");
+  try {
+    const result = await scanTelegramWatcher(
+      state.dsbaSourceId?.startsWith("wiki:") ? state.dsbaSourceId : null,
+    );
+    const created = result.stats?.actions_created || 0;
+    const scanned = result.stats?.chats_scanned || 0;
+    toast(
+      "Telegram проверен",
+      created
+        ? "Проверено чатов: " + scanned + ", новых изменений: " + created
+        : "Проверено чатов: " + scanned + ", новых учебных изменений пока нет.",
+    );
+    await loadDashboard();
+    await loadWatcherPanel();
+  } catch (err) {
+    toast("Проверка Telegram не удалась", err.message, "error");
+    await loadWatcherPanel();
+  } finally {
+    button.disabled = false;
+    button.classList.remove("is-loading");
+  }
+});
+
+$("#watcher-test-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = $("#watcher-test-submit");
+  const text = form.elements.text.value.trim();
+  if (!text) return;
+  submit.disabled = true;
+  try {
+    const res = await testAnalyzeTelegramMessage({
+      messages: [
+        {
+          chat_name: form.elements.chat_name.value.trim() || "Учебный чат",
+          sender: form.elements.sender.value.trim() || "Преподаватель",
+          text,
+        },
+      ],
+      wiki_source_id: state.dsbaSourceId?.startsWith("wiki:") ? state.dsbaSourceId : null,
+    });
+    if (res.created > 0 || res.updated > 0) {
+      toast(
+        "Агент нашёл " + (res.created + res.updated) + " " + plural(res.created + res.updated, "изменение", "изменения", "изменений"),
+        "Применено в ВАСЮ (" + res.ai_backend + "). Проверь «Задания» и «План на сегодня».",
+      );
+      form.elements.text.value = "";
+    } else {
+      toast("Ничего не добавлено", "Агент не увидел в сообщении нового задания, срока или материала.");
+    }
+    await loadDashboard();
+    await loadWatcherPanel();
+  } catch (err) {
+    toast("Ошибка разбора", err.message, "error");
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+/* ---------- Встроенная ИИ-сводка переписки (операторский доступ) ---------- */
+let tgOperatorToken = "";
+
+async function tgDigestApi(path, method = "GET") {
+  const response = await fetch("/api/v1" + path, {
+    method,
+    headers: { "X-Ingestion-Token": tgOperatorToken },
+    cache: "no-store",
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const code = data.error?.code || "HTTP " + response.status;
+    throw new Error(data.errors?.[0]?.code || code);
+  }
+  return data;
+}
+
+function renderInlineTelegramDigest(data) {
+  const container = $("#tg-digest-content");
+  container.replaceChildren();
+  container.hidden = !data.summary;
+  if (!data.summary) {
+    $("#tg-digest-feedback").textContent = "Сводки пока нет. Нажми «Прочитать чаты и обновить сводку».";
+    return;
+  }
+  const digest = data.summary;
+  const sources = new Map((digest.sources || []).map((source) => [source.message_id, source]));
+  container.append(node("h3", "section-label", "Общая картина"), node("p", "", digest.summary));
+  const scope = digest.scope || {};
+  container.append(
+    node(
+      "p",
+      "settings-hint",
+      `Сообщений: ${scope.message_count || 0}. Период: ${scope.history_days || "—"} дн.`
+        + (scope.coverage === "partial" ? " Показана часть переписки." : "")
+        + (data.stale ? " Сводка устарела." : ""),
+    ),
+  );
+  for (const [key, title] of [
+    ["topics", "Что обсуждают"],
+    ["agreements", "О чём договорились"],
+    ["assignments", "Задания и сроки"],
+    ["open_questions", "Что осталось выяснить"],
+    ["conflicts", "Противоречия и изменения"],
+  ]) {
+    if (!digest[key]?.length) continue;
+    container.append(node("h3", "section-label", title));
+    const ul = node("ul");
+    for (const point of digest[key]) {
+      const li = node("li");
+      li.append(node("p", "", point.text || point.title));
+      if (key === "assignments") {
+        li.append(node("p", "settings-hint", point.due_text ? "Срок: " + point.due_text : "Срок не указан."));
+        if (point.evidence_quote) li.append(node("blockquote", "", point.evidence_quote));
+      }
+      const cites = node("div", "tg-citations");
+      for (const id of point.message_ids || [point.message_id]) {
+        const src = sources.get(id);
+        if (!src?.url) continue;
+        try {
+          const parsed = new URL(src.url);
+          if (!["https:", "tg:"].includes(parsed.protocol)) continue;
+          const a = node("a", "", src.title || "Сообщение");
+          a.href = parsed.href;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          cites.append(a);
+        } catch { /* ignore invalid url */ }
+      }
+      if (cites.childNodes.length) li.append(cites);
+      ul.append(li);
+    }
+    container.append(ul);
+  }
+}
+
+async function loadInlineTelegramDigest() {
+  const [sources, digest] = await Promise.all([
+    tgDigestApi("/sources"),
+    tgDigestApi("/knowledge/telegram"),
+  ]);
+  const source = sources.find((item) => item.id === "telegram");
+  const box = $("#tg-digest-connection");
+  box.replaceChildren(
+    node("p", "settings-hint", "Статус: " + (source ? sourceStatusLabel(source.status) : "не подключён")),
+  );
+  if (source?.last_synced_at) {
+    box.append(node("p", "settings-hint", "Последняя синхронизация: " + moment(source.last_synced_at)));
+  }
+  if (source?.last_error) box.append(node("p", "source-error", source.last_error));
+  box.hidden = false;
+  renderInlineTelegramDigest(digest);
+}
+
+$("#tg-access-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  tgOperatorToken = $("#tg-access-token").value;
+  $("#tg-access-token").value = "";
+  $("#tg-digest-feedback").textContent = "Загружаю сохранённую сводку…";
+  try {
+    await loadInlineTelegramDigest();
+    $("#tg-digest-controls").hidden = false;
+    $("#tg-access-form").hidden = true;
+    if (!$("#tg-digest-content").hidden) $("#tg-digest-feedback").textContent = "Сохранённая сводка загружена.";
+  } catch (err) {
+    $("#tg-digest-feedback").textContent = "Не удалось открыть сводку: " + err.message;
+  }
+});
+
+$("#tg-digest-reload").addEventListener("click", async () => {
+  $("#tg-digest-feedback").textContent = "Обновляю…";
+  try {
+    await loadInlineTelegramDigest();
+    $("#tg-digest-feedback").textContent = "";
+  } catch (err) {
+    $("#tg-digest-feedback").textContent = "Ошибка: " + err.message;
+  }
+});
+
+$("#tg-digest-refresh").addEventListener("click", async () => {
+  const btn = $("#tg-digest-refresh");
+  btn.disabled = true;
+  $("#tg-digest-feedback").textContent = "Читаю чаты и обновляю ИИ-сводку…";
+  try {
+    const sync = await tgDigestApi("/integrations/telegram/sync", "POST");
+    await tgDigestApi("/knowledge/telegram/refresh", "POST");
+    $("#tg-digest-feedback").textContent = sync.has_more
+      ? "Часть истории ещё загружается."
+      : "Сводка обновлена.";
+    await loadInlineTelegramDigest();
+  } catch (err) {
+    $("#tg-digest-feedback").textContent = "Ошибка: " + err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("#tg-digest-logout").addEventListener("click", () => {
+  tgOperatorToken = "";
+  $("#tg-digest-controls").hidden = true;
+  $("#tg-access-form").hidden = false;
+  $("#tg-digest-content").replaceChildren();
+  $("#tg-digest-connection").replaceChildren();
+  $("#tg-digest-content").hidden = true;
+  $("#tg-digest-connection").hidden = true;
+  $("#tg-digest-feedback").textContent = "Доступ закрыт.";
+});
+
+/* ---------- Google Classroom OAuth (рекомендация на «Сегодня» и управление в «Источниках») ---------- */
+let classroomStatus = null;
+
+function renderClassroomUi() {
+  const cta = $("#classroom-cta");
+  const setup = $("#classroom-setup-guide");
+  const connectBtn = $("#classroom-connect-btn");
+  const sourcesBar = $("#classroom-sources-bar");
+  const sourcesMeta = $("#classroom-sources-meta");
+  const sourcesConnect = $("#classroom-sources-connect");
+  const sourcesSync = $("#classroom-sources-sync");
+  const sourcesDisconnect = $("#classroom-sources-disconnect");
+
+  if (!classroomStatus || state.dataSource === "fake") {
+    cta.hidden = true;
+    sourcesBar.hidden = true;
+    return;
+  }
+
+  $("#classroom-redirect-uri").textContent = classroomStatus.redirect_uri;
+  cta.hidden = classroomStatus.connected;
+  connectBtn.textContent = classroomStatus.configured
+    ? "Войти через Google Classroom"
+    : "Подключить Google Classroom";
+  if (classroomStatus.configured) setup.hidden = true;
+
+  sourcesBar.hidden = false;
+  if (classroomStatus.connected) {
+    sourcesMeta.textContent =
+      "Подключено курсов: " + classroomStatus.courses_count
+      + ", заданий: " + classroomStatus.tasks_count
+      + (classroomStatus.last_synced_at ? " · обновлено " + moment(classroomStatus.last_synced_at) : "");
+    sourcesConnect.hidden = true;
+    sourcesSync.hidden = false;
+    sourcesDisconnect.hidden = false;
+  } else {
+    sourcesMeta.textContent = classroomStatus.configured
+      ? "Войди в Google, чтобы автоматически подгружать дедлайны и статусы сдачи."
+      : "Добавь HSE_GOOGLE_CLASSROOM_CLIENT_ID и SECRET в .env, чтобы включить вход в 1 клик.";
+    sourcesConnect.hidden = false;
+    sourcesConnect.textContent = classroomStatus.configured
+      ? "Войти через Google Classroom"
+      : "Показать инструкцию";
+    sourcesSync.hidden = true;
+    sourcesDisconnect.hidden = true;
+  }
+}
+
+async function loadClassroomStatus() {
+  try {
+    classroomStatus = await fetchClassroomStatus();
+    renderClassroomUi();
+  } catch {
+    classroomStatus = null;
+    renderClassroomUi();
+  }
+}
+
+function handleClassroomConnectClick() {
+  if (!classroomStatus) return;
+  if (classroomStatus.configured) {
+    location.href = "/api/v1/integrations/classroom/auth";
+    return;
+  }
+  const guide = $("#classroom-setup-guide");
+  guide.hidden = !guide.hidden;
+  if (state.view !== "today") {
+    location.hash = "#today";
+    renderClassroomUi();
+    guide.hidden = false;
+  }
+}
+
+$("#classroom-connect-btn").addEventListener("click", handleClassroomConnectClick);
+$("#classroom-sources-connect").addEventListener("click", handleClassroomConnectClick);
+$("#classroom-sources-sync").addEventListener("click", async () => {
+  const btn = $("#classroom-sources-sync");
+  btn.disabled = true;
+  try {
+    const res = await syncGoogleClassroom();
+    toast("Google Classroom обновлён", "Курсов: " + res.courses_count + ", заданий: " + res.tasks_count);
+    await loadClassroomStatus();
+    await loadDashboard();
+  } catch (err) {
+    toast("Ошибка Google Classroom", err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
+$("#classroom-sources-disconnect").addEventListener("click", async () => {
+  const btn = $("#classroom-sources-disconnect");
+  btn.disabled = true;
+  try {
+    classroomStatus = await disconnectGoogleClassroom();
+    renderClassroomUi();
+    toast("Google Classroom отключён");
+    await loadDashboard();
+  } catch (err) {
+    toast("Ошибка", err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+function checkClassroomCallbackNotice() {
+  const params = new URLSearchParams(location.search);
+  const flag = params.get("classroom");
+  if (!flag) return;
+  if (flag === "connected") {
+    toast("Google Classroom подключён", "Задания и сроки курсов добавлены в план дня.");
+  } else if (flag === "denied") {
+    toast("Вход в Google Classroom отменён", "Можно попробовать подключиться позже.");
+  } else {
+    toast("Не удалось подключить Google Classroom", params.get("classroom_code") || "Попробуй ещё раз.", "error");
+  }
+  params.delete("classroom");
+  params.delete("classroom_code");
+  const nextQuery = params.toString();
+  history.replaceState(null, "", location.pathname + (nextQuery ? "?" + nextQuery : "") + location.hash);
+}
+
 /* ---------- Настройки ---------- */
 function renderSettings() {
   const form = $("#settings-form");
   $("#settings-mode-hint").textContent = state.dataSource === "fake"
     ? "Настройки запоминает этот браузер. Доступное время учитывается в примере плана."
-    : "Настройки запоминает этот браузер. Сервер начнёт их учитывать вместе с API настроек.";
+    : "Настройки запоминает этот браузер. Доступное время учитывается в плане дня.";
   const defaults = { minutes: state.dashboard.plan.available_minutes, channels: ["site"], remind: "1440", sync: "30" };
   const settings = { ...defaults, ...state.settings };
   const choices = $$("input[name=minutes]", form);
@@ -934,7 +1531,7 @@ $("#settings-form").addEventListener("submit", (event) => {
   save("settings", state.settings);
   $("#settings-saved").textContent = "Браузер запомнил настройки.";
   toast("Браузер запомнил настройки");
-  if (state.dataSource === "fake") loadDashboard();
+  loadDashboard();
 });
 
 /* ---------- Навигация ---------- */
@@ -980,6 +1577,12 @@ function showView({ focus = true } = {}) {
     viewAnimation = current.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
   }
   if (name === "summary" && !summaryLoader.loaded) loadSummary();
+  if (name === "telegram" || name === "sources") loadWatcherPanel();
+  if (name === "recommendations") recommendationsController.ensureLoaded();
+  if (name === "timetable") {
+    recommendationsController.ensureLoaded();
+    timetableController.render();
+  }
 }
 
 /* ---------- Загрузка ---------- */
@@ -1004,7 +1607,9 @@ function renderAll() {
   renderTasks();
   renderMaterials();
   renderSources();
+  renderClassroomUi();
   renderSettings();
+  timetableController.render();
 }
 
 function setSync(stateName, text) {
@@ -1034,7 +1639,11 @@ async function loadDashboard() {
     const sourceId = state.dsbaSourceId;
     const dataSource = state.dataSource;
     const dashboard = await fetchDashboard(scenario, sourceId, {
-      dataSource, availableMinutes: state.settings?.minutes ?? 120, completed: [...state.done],
+      dataSource,
+      availableMinutes: state.settings?.minutes ?? 120,
+      completed: [...state.done],
+      hidden: [...state.hidden],
+      program: savedDsbaSelection()?.selection?.program || "",
     });
     if (sourceId !== state.dsbaSourceId || dataSource !== state.dataSource) {
       state.reloadRequested = true; return;
@@ -1190,6 +1799,12 @@ $("#course-filter").addEventListener("change", (event) => {
   state.course = event.target.value;
   renderTasks();
 });
+$("#tasks-restore-hidden").addEventListener("click", () => {
+  state.hidden.clear();
+  save("hidden", []);
+  toast("Скрытые задания возвращены");
+  loadDashboard();
+});
 $("#refresh-button").addEventListener("click", loadDashboard);
 $("#retry-button").addEventListener("click", loadDashboard);
 window.addEventListener("hashchange", () => showView());
@@ -1200,6 +1815,15 @@ window.addEventListener("offline", () => {
 });
 window.addEventListener("online", loadDashboard);
 document.fonts?.ready.then(moveIndicator);
+const recommendationsController = createRecommendationsController({
+  getProgram: () => savedDsbaSelection()?.selection?.program || "",
+  onToast: (title, text, tone) => toast(title, text, tone),
+  onUpdated: () => timetableController.render(),
+});
+const timetableController = createTimetableController({
+  getDashboard: () => state.dashboard,
+  getRecommendations: () => recommendationsController.getData(),
+});
 const profileController = setupDsba(async (sourceId, resetPersonal, dataSource) => {
   if (resetPersonal) {
     state.dashboard = null;
@@ -1219,8 +1843,13 @@ const profileController = setupDsba(async (sourceId, resetPersonal, dataSource) 
   state.dataSource = dataSource;
   invalidateSummary();
   await loadDashboard();
+  recommendationsController.load();
 });
 setInterval(() => {
   if ((state.dsbaSourceId || state.dataSource === "fake") && !document.hidden) loadDashboard();
 }, 60000);
+checkClassroomCallbackNotice();
 loadDashboard();
+loadWatcherPanel();
+loadClassroomStatus();
+recommendationsController.ensureLoaded();

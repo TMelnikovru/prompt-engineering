@@ -10,7 +10,7 @@ from app.services.fake_data import get_fake_dashboard
 
 
 def test_explicit_fake_source_works_on_production_without_reading_real_sources():
-    app = create_app(Settings(_env_file=None, demo_mode=False))
+    app = create_app(Settings(_env_file=None, demo_mode=False, fake_data_enabled=True))
     # A real dashboard would try querying this object. Fake must return before DB access.
     app.state.database = object()
     client = TestClient(app)
@@ -34,7 +34,7 @@ def test_explicit_fake_source_works_on_production_without_reading_real_sources()
 
 
 def test_fake_plan_uses_budget_completion_and_day_boundary():
-    settings = Settings(_env_file=None, demo_mode=False)
+    settings = Settings(_env_file=None, demo_mode=False, fake_data_enabled=True)
     now = datetime(2026, 10, 25, 14, tzinfo=ZoneInfo("Europe/Moscow"))
     first = get_fake_dashboard(settings, now=now)
     assert first.plan.blocks
@@ -60,7 +60,9 @@ def test_fake_plan_uses_budget_completion_and_day_boundary():
 
 
 def test_fake_options_are_validated_and_do_not_enable_implicit_fake_data():
-    client = TestClient(create_app(Settings(_env_file=None, demo_mode=False)))
+    client = TestClient(
+        create_app(Settings(_env_file=None, demo_mode=False, fake_data_enabled=True))
+    )
     assert client.get("/api/v1/dashboard").json()["tasks"] == []
     for query in ("available_minutes=-1", "available_minutes=721", "data_source=unknown"):
         assert client.get("/api/v1/dashboard?data_source=fake&" + query).status_code == 422
